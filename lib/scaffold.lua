@@ -1,0 +1,628 @@
+-- lib/scaffold.lua -- `arch-lua init`: generate a working repo from nothing.
+--
+-- The point is that a fresh Arch install needs exactly one command to get a
+-- profile that evaluates, plans and passes its own assertions. Everything it
+-- writes is plain text you are expected to edit afterwards; nothing outside
+-- the target directory is touched.
+--
+-- The templates below are deliberately copies of what this repository ships in
+-- modules/. They are kept honest by tests/test_init.lua, which generates a
+-- repo, evaluates it and plans it -- if a template rots, the suite goes red.
+
+local U = require("lib.util")
+
+local M = {}
+
+-- Packages every profile starts with; seeding from the live system skips these
+-- so the generated host file does not repeat what modules/base.lua already has.
+M.BASE_PACKAGES = {
+  "base", "linux", "linux-firmware", "systemd",
+  "sudo", "git", "vim", "openssh", "man-db",
+}
+
+local function fail(fmt, ...)
+  error("arch-lua: " .. string.format(fmt, ...), 0)
+end
+
+-- Small helpers ---------------------------------------------------------
+
+local function readFile(path)
+  local f = io.open(path, "r")
+  if not f then return nil end
+  local content = f:read("a")
+  f:close()
+  return content
+end
+
+local function mkdirp(path)
+  local ok = os.execute("mkdir -p '" .. path:gsub("'", "'\\''") .. "'")
+  if not ok then fail("cannot create directory %s", path) end
+end
+
+local function dirOf(path)
+  return path:match("^(.*)/[^/]*$")
+end
+
+local function luaList(items, indent)
+  if #items == 0 then
+    return indent .. '-- add package names here, e.g. "neovim", "firefox", "ripgrep"'
+  end
+  local out = {}
+  for _, item in ipairs(items) do
+    out[#out + 1] = indent .. '"' .. tostring(item):gsub('"', '\\"') .. '";'
+  end
+  return table.concat(out, "\n")
+end
+
+local function substitute(template, values)
+  return (template:gsub("@([%u_]+)@", function(key)
+    local v = values[key]
+    if v == nil then return "@" .. key .. "@" end
+    return v
+  end))
+end
+
+--- Host names and user names end up inside generated Lua, so keep them boring.
+function M.sanitizeName(name, what)
+  local cleaned = tostring(name or ""):gsub("%s+", "-")
+  if cleaned == "" or not cleaned:match("^[%w][%w_%-%.]*$") then
+    fail("%s %q is not usable: use letters, digits, '-', '_' or '.'", what, tostring(name))
+  end
+  return cleaned
+end
+
+-- Probing the running system -------------------------------------------
+
+function M.detectHostName()
+  local raw = readFile("/etc/hostname")
+  if raw then
+    raw = U.chomp(raw):gsub("%s+$", ""):gsub("^%s+", "")
+    if raw ~= "" then return raw end
+  end
+  return "desktop"
+end
+
+function M.detectUser()
+  return os.getenv("SUDO_USER") or os.getenv("USER") or nil
+end
+
+local function runLines(cmd)
+  local pipe = io.popen(cmd .. " 2>/dev/null")
+  if not pipe then return nil end
+  local out = pipe:read("a") or ""
+  local ok = pipe:close()
+  if not ok then return nil end
+  local lines = {}
+  for line in out:gmatch("[^\n]+") do
+    line = line:gsub("%s+$", ""):gsub("^%s+", "")
+    if line ~= "" then lines[#lines + 1] = line end
+  end
+  return lines
+end
+
+--- Read the packages installed on this machine.
+-- Returns native, foreign, nil  (or nil, nil, reason when pacman is unusable).
+-- ARCH_LUA_PACMAN overrides the command, which is also how the tests fake it.
+function M.readInstalled(pacman)
+  pacman = pacman or os.getenv("ARCH_LUA_PACMAN") or "pacman"
+  local native = runLines(pacman .. " -Qqen")
+  if not native then
+    return nil, nil, string.format("could not run '%s -Qqen' (is pacman installed?)", pacman)
+  end
+  local foreign = runLines(pacman .. " -Qqem") or {}
+  table.sort(native)
+  table.sort(foreign)
+  return native, foreign, nil
+end
+
+-- Templates -------------------------------------------------------------
+
+local TPL_FLAKE = [==[-- flake-or-init.lua -- entry point: which hosts exist, which one is default.
+--
+-- Plays the role of `flake.nix`. It is plain data, so tooling can read it
+-- without evaluating any host.
+--
+--   arch-lua plan                evaluate the default host
+--   arch-lua plan .#@HOST@      evaluate a specific host (flake-style)
+--   arch-lua lock                re-pin `inputs` into arch-lua.lock
+
+return {
+  default = "@HOST@",
+
+  hosts = {
+    ["@HOST@"] = "hosts/@HOST@.lua",
+  },
+
+  -- Inputs are pinned by `arch-lua lock`, which records a digest per input in
+  -- arch-lua.lock. `plan` warns when the lock no longer matches this file.
+  --
+  -- Arch has no package set to fetch, so an input pins *what* to use, not the
+  -- bytes: the Arch Linux Archive date is the honest way to approach
+  -- reproducibility here.
+  inputs = {
+    -- archArchive = {
+    --   url = "https://archive.archlinux.org/repos",
+    --   date = "2026-01-01",
+    -- },
+  },
+}
+]==]
+
+local TPL_BASE = [==[-- modules/base.lua -- the foundation every host imports.
+--
+-- Declares the option surface and a small baseline. Generated by
+-- `arch-lua init`; grow it as you need.
+
+return {
+  options = {
+    archLua = {
+      hostName = {
+        type = types.str,
+        description = "Machine name. Must be set by the host module.",
+      },
+      packages = {
+        type = types.listOf(types.package),
+        default = {},
+        description = "Packages installed explicitly with pacman.",
+      },
+      aurPackages = {
+        type = types.listOf(types.package),
+        default = {},
+        description = "Packages built from the AUR (unsandboxed: not reproducible).",
+      },
+      allowAur = {
+        type = types.bool,
+        default = true,
+        description = "Set to false to make a non-empty aurPackages list an error.",
+      },
+      prune = {
+        type = types.bool,
+        default = false,
+        description = "Remove explicit packages that are not declared. Additive by default.",
+      },
+      stateDir = {
+        type = types.path,
+        default = "/var/lib/arch-lua",
+        description = "Where generations and backups live on the target machine.",
+      },
+      generationLimit = {
+        type = types.int,
+        default = 10,
+        description = "How many generations to keep before garbage collecting.",
+      },
+    },
+
+    files = {
+      type = types.attrsOf(types.attrs),
+      default = {},
+      description = "Managed files: files = { [\"/etc/x\"] = { text = ... } }.",
+    },
+
+    users = {
+      users = {
+        type = types.attrsOf(types.attrs),
+        default = {},
+        description = "users.users.NAME = { groups = {...}, shell = ... }.",
+      },
+      groups = {
+        type = types.attrsOf(types.attrs),
+        default = {},
+        description = "users.groups.NAME = {} for extra groups.",
+      },
+    },
+
+    systemd = {
+      services = {
+        type = types.attrsOf(types.attrs),
+        default = {},
+        description = "systemd.services.NAME = { enable = true }.",
+      },
+      user = {
+        services = {
+          type = types.attrsOf(types.attrs),
+          default = {},
+          description = "systemd.user.services.NAME = { enable = true }.",
+        },
+      },
+    },
+  },
+
+  config = {
+    archLua = {
+      packages = {
+@BASE_PACKAGES@
+      },
+    },
+
+    users = {
+      groups = {
+        wheel = {},
+        video = {},
+        audio = {},
+      },
+    },
+  },
+
+  assertions = {
+    {
+      -- Cross-option logic has to be a function: nothing is resolved yet while
+      -- modules are loading.
+      assertion = function(cfg)
+        local usesWheel = false
+        for _, user in pairs(cfg.users.users) do
+          for _, group in ipairs(user.groups or {}) do
+            if group == "wheel" then usesWheel = true end
+          end
+        end
+        if not usesWheel then return true end
+        for _, pkg in ipairs(cfg.archLua.packages) do
+          if pkg == "sudo" then return true end
+        end
+        return false
+      end,
+      message = "a user is in the 'wheel' group but 'sudo' is not in archLua.packages",
+    },
+  },
+}
+]==]
+
+local TPL_SWAY = [==[-- modules/sway.lua -- compositor, packages and the config file it generates.
+--
+-- Two patterns worth copying:
+--   * a template that depends on config  -> text = function(cfg) ... end
+--   * anything conditional on config     -> lib.mkIf(function(cfg) ... end) <value>
+
+local renderSwayConfig = lib.load("files/sway-config.lua")
+
+return {
+  options = {
+    services = {
+      sway = {
+        enable = {
+          type = types.bool,
+          default = false,
+          description = "Enable sway (packages, config file, session units).",
+        },
+        terminal = {
+          type = types.str,
+          default = "foot",
+          description = "Terminal launched by $mod+Return.",
+        },
+        modifier = {
+          type = types.enum({ "Mod4", "Mod1", "Mod5" }),
+          default = "Mod4",
+          description = "sway $mod key.",
+        },
+        keyboard = {
+          type = types.str,
+          default = "us",
+          description = "xkb layout.",
+        },
+        gaps = {
+          type = types.port,
+          default = 8,
+          description = "Gap size in pixels.",
+        },
+        extraConfig = {
+          type = types.lines,
+          default = "",
+          description = "Extra lines appended to the generated sway config.",
+        },
+      },
+    },
+  },
+
+  config = {
+    archLua = {
+      packages = lib.mkIf(
+        function(cfg) return cfg.services.sway.enable end,
+        { "sway", "swaybg", "swayidle", "swaylock", "xorg-xwayland", "wofi", "grim", "slurp" }
+      ),
+    },
+
+    files = {
+      ["/etc/sway/config"] = lib.mkIf(
+        function(cfg) return cfg.services.sway.enable end,
+        {
+          text = function(cfg) return renderSwayConfig(cfg) end,
+          mode = "0644",
+        }
+      ),
+    },
+
+    systemd = {
+      user = {
+        services = {
+          swaybg = lib.mkIf(
+            function(cfg) return cfg.services.sway.enable end,
+            {
+              enable = true,
+              exec = "swaybg -m fill -i /usr/share/backgrounds/default.png",
+              wantedBy = { "sway-session.target" },
+            }
+          ),
+        },
+      },
+    },
+  },
+}
+]==]
+
+local TPL_SWAY_CONFIG = [==[-- modules/files/sway-config.lua -- a template, loaded with lib.load().
+--
+-- The value is a function of the resolved config, so the file can never drift
+-- from the options that describe it. Return a string instead for static files.
+
+return function(cfg)
+  local sway = cfg.services.sway
+
+  local lines = {
+    "# Generated by arch-lua -- edit modules/sway.lua, not this file.",
+    "",
+    "set $mod " .. sway.modifier,
+    "set $term " .. sway.terminal,
+    "",
+    "input type:keyboard {",
+    "    xkb_layout " .. sway.keyboard,
+    "    repeat_rate 40",
+    "    repeat_delay 300",
+    "}",
+    "",
+    "output * bg #1d1f21 solid_color",
+    "",
+    "gaps inner " .. sway.gaps,
+    "gaps outer " .. sway.gaps,
+    "smart_borders on",
+    "default_border pixel 2",
+    "",
+    "font pango:monospace 10",
+    "",
+    "bar {",
+    "    status_command while date +'%Y-%m-%d %H:%M'; do sleep 5; done",
+    "    position top",
+    "}",
+    "",
+    "bindsym $mod+Return exec $term",
+    "bindsym $mod+d exec wofi --show drun",
+    "bindsym $mod+q kill",
+    "bindsym $mod+f fullscreen toggle",
+    "bindsym $mod+Shift+c reload",
+    "bindsym $mod+Shift+e exit",
+    "",
+    "bindsym $mod+1 workspace number 1",
+    "bindsym $mod+2 workspace number 2",
+    "bindsym $mod+3 workspace number 3",
+    "",
+    "exec swayidle -w timeout 300 'swaylock -f'",
+  }
+
+  if sway.extraConfig ~= "" then
+    lines[#lines + 1] = ""
+    lines[#lines + 1] = sway.extraConfig
+  end
+
+  return table.concat(lines, "\n") .. "\n"
+end
+]==]
+
+local TPL_HOST = [==[-- hosts/@HOST@.lua -- everything specific to this machine.
+--
+-- Only overrides live here; shared behaviour belongs in modules/.
+-- Generated by `arch-lua init` on @DATE@.
+
+return {
+  imports = {
+    "modules/base.lua",
+    "modules/sway.lua",
+  },
+
+  config = {
+    archLua = {
+      hostName = "@HOST@";
+
+      packages = {
+@PACKAGES@
+      };
+@AUR_BLOCK@
+      -- Additive by default: undeclared packages are reported, never removed.
+      -- Flip to true once you trust `arch-lua plan`'s diff.
+      prune = false;
+    };
+
+    services = {
+      sway = {
+        enable = @SWAY_ENABLE@;
+        terminal = "foot";
+        keyboard = "us";
+        gaps = 8;
+        -- extraConfig = [[
+        --   bindsym $mod+Shift+s exec grim -g "$(slurp)" - | wl-copy
+        -- ]];
+      };
+    };
+@USER_BLOCK@
+    files = {
+      -- rendered at plan time; edit the string, then re-run plan
+      ["/etc/vconsole.conf"] = {
+        text = "KEYMAP=us\nFONT=Lat2-Terminus16\n";
+        mode = "0644";
+      };
+    };
+  },
+}
+]==]
+
+local TPL_README = [==[# arch-lua profile for @HOST@
+
+Generated by `arch-lua init`. Nothing here touches the system yet -- `plan` is
+a pure evaluation of these files.
+
+```sh
+arch-lua plan          # what this profile wants (dry run)
+arch-lua eval          # the fully resolved config, as JSON
+arch-lua check         # assertions only
+arch-lua options       # every declared option, its type and origin
+arch-lua plan .#@HOST@ # flake-style host selection
+```
+
+Next steps:
+
+1. edit `hosts/@HOST@.lua` -- it is the only file that should be machine specific
+2. `arch-lua plan` until it looks right
+3. `git add -A && git commit -m "profile: @HOST@"`
+
+`secrets/` is for age/sops encrypted material only, never plaintext.
+]==]
+
+local TPL_SECRETS_README = [==[# secrets/
+
+Encrypted material only. Nothing here is ever decrypted by `plan`, and no
+secret should ever leave this directory in plaintext -- not into a commit, not
+into a manifest, not into a log.
+
+Intended flow:
+
+```sh
+# one-time: create a key
+age-keygen -o ~/.config/age/keys.txt
+
+# encrypt a value for this profile
+printf '%s' "$(read -s)" | age -r "$(age-keygen -y ~/.config/age/keys.txt)" \
+  > secrets/hashed-password.age
+
+git add secrets/hashed-password.age
+```
+
+Files here are consumed by a module, e.g.:
+
+```lua
+users.users.me.hashedPasswordFile = "secrets/hashed-password.age"
+```
+
+The reconciler (roadmap milestone 2) decrypts exactly at apply time, into a
+`0400` file owned by root, and never writes the plaintext anywhere else.
+]==]
+
+local TPL_SECRETS_GITIGNORE = [==[# never commit decrypted material
+*.plain
+*.plaintext
+*.dec
+*.decrypted
+*.key
+!*.age
+!*.sops
+]==]
+
+local TPL_GITIGNORE = [==[# arch-lua scratch files
+*.arch-lua-tmp
+*.orig
+
+# local overrides
+*.local.lua
+]==]
+
+-- Rendering -------------------------------------------------------------
+
+--- The host's package list: what is installed, minus what base already covers.
+function M.seedPackages(native)
+  local known = {}
+  for _, p in ipairs(M.BASE_PACKAGES) do known[p] = true end
+  local out = {}
+  for _, p in ipairs(native or {}) do
+    if not known[p] then out[#out + 1] = p end
+  end
+  table.sort(out)
+  return out
+end
+
+local function userBlock(user, indent)
+  if not user then
+    return "\n" .. indent .. "-- users = {\n" ..
+           indent .. "--   users = {\n" ..
+           indent .. "--     me = { groups = { \"wheel\", \"video\", \"audio\" }; shell = \"/bin/bash\"; };\n" ..
+           indent .. "--   };\n" ..
+           indent .. "-- };\n"
+  end
+  return "\n" .. indent .. "users = {\n" ..
+         indent .. "  users = {\n" ..
+         indent .. "    " .. user .. " = {\n" ..
+         indent .. "      groups = { \"wheel\", \"video\", \"audio\" };\n" ..
+         indent .. "      shell = \"/bin/bash\";\n" ..
+         indent .. "    };\n" ..
+         indent .. "  };\n" ..
+         indent .. "};\n"
+end
+
+--- Compute the files init would write. Returns an ordered array of
+-- { path (relative), content }.
+-- opts = { host, packages, aurPackages, user, sway, date, inputs }
+function M.render(opts)
+  opts = opts or {}
+  local host = M.sanitizeName(opts.host or M.detectHostName(), "host name")
+  local packages = opts.packages
+  if packages == nil then packages = {} end
+  local aur = opts.aurPackages or {}
+
+  local values = {
+    HOST = host,
+    DATE = opts.date or os.date("%Y-%m-%d"),
+    PACKAGES = luaList(packages, "        "),
+    SWAY_ENABLE = opts.sway == false and "false" or "true",
+    USER_BLOCK = userBlock(opts.user, "    "),
+    BASE_PACKAGES = luaList(M.BASE_PACKAGES, "        "),
+  }
+
+  local aurBlock = ""
+  if #aur > 0 then
+    aurBlock = "\n      aurPackages = {\n" .. luaList(aur, "        ") .. "\n      };\n"
+  end
+  values.AUR_BLOCK = aurBlock
+
+  return {
+    { path = "flake-or-init.lua", content = substitute(TPL_FLAKE, values) },
+    { path = "hosts/" .. host .. ".lua", content = substitute(TPL_HOST, values) },
+    { path = "modules/base.lua", content = substitute(TPL_BASE, values) },
+    { path = "modules/sway.lua", content = substitute(TPL_SWAY, values) },
+    { path = "modules/files/sway-config.lua", content = substitute(TPL_SWAY_CONFIG, values) },
+    { path = "README.md", content = substitute(TPL_README, values) },
+    { path = "secrets/README.md", content = substitute(TPL_SECRETS_README, values) },
+    { path = "secrets/.gitignore", content = TPL_SECRETS_GITIGNORE },
+    { path = ".gitignore", content = TPL_GITIGNORE },
+  }
+end
+
+--- Write the rendered files into `root`.
+-- Returns a list of { path, action } where action is created/overwritten/unchanged.
+-- Refuses to clobber a different existing file unless opts.force is set.
+function M.write(root, opts)
+  opts = opts or {}
+  local actions = {}
+  for _, file in ipairs(M.render(opts)) do
+    local abs = root .. "/" .. file.path
+    local existing = readFile(abs)
+    local action
+    if existing == nil then
+      action = "created"
+    elseif existing == file.content then
+      action = "unchanged"
+    elseif opts.force then
+      action = "overwritten"
+    else
+      fail("%s already exists and differs; re-run with --force to overwrite", file.path)
+    end
+
+    if action ~= "unchanged" then
+      local dir = dirOf(abs)
+      if dir then mkdirp(dir) end
+      local f, err = io.open(abs, "w")
+      if not f then fail("cannot write %s: %s", file.path, tostring(err)) end
+      f:write(file.content)
+      f:close()
+    end
+
+    actions[#actions + 1] = { path = file.path, action = action }
+  end
+  return actions
+end
+
+return M

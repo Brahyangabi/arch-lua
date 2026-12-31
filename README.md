@@ -3,10 +3,11 @@
 Declarative Arch Linux, in Lua — the *evaluation model* of NixOS without pretending
 to have its guarantees.
 
-Milestone 1 (this commit) is the **evaluator**: modules, options, types, merging,
-priorities, `mkIf`, assertions, cycle detection, and a rendered desired-state
-manifest. Nothing on the system is read, written, installed or reloaded. The
-reconciler comes next.
+Milestones so far: the **evaluator** (modules, options, types, merging,
+priorities, `mkIf`, assertions, cycle detection, desired-state manifest) and
+**bootstrap** (`arch-lua init`, flake-style `path#host` selection, `arch-lua.lock`).
+Nothing on the system is installed, written or reloaded yet — the reconciler
+comes next.
 
 ```
 $ ./bin/arch-lua plan
@@ -37,6 +38,26 @@ arch-lua plan -- host desktop
   (dry run: nothing was installed, written or reloaded)
 ```
 
+## Start a profile from nothing
+
+On a fresh Arch install, one command:
+
+```sh
+sudo pacman -S lua
+git clone https://github.com/Brahyangabi/arch-lua.git
+cd arch-lua
+
+./bin/arch-lua init                       # profile for this hostname
+./bin/arch-lua init --from-system         # ...seeded from the running machine
+./bin/arch-lua init ~/cfg --host laptop   # into another directory
+./bin/arch-lua plan                       # dry run; nothing is touched
+```
+
+That writes an entry file, a host, `modules/base.lua`, a sway module with a
+rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
+`arch-lua.lock`. `--from-system` seeds packages from `pacman -Qqen` /
+`pacman -Qqem` and adds the invoking user; without pacman it degrades to a note.
+
 ## Requirements
 
 - Lua 5.4 (`pacman -S lua` on Arch, `lua5.4` on Debian)
@@ -48,15 +69,32 @@ arch-lua plan -- host desktop
 
 | command | what it does |
 |---|---|
+| `init [DIR]` | generate a working profile (dry run elsewhere; writes only in DIR) |
 | `plan` | render the desired-state manifest (dry run; the default) |
 | `eval` | print the fully resolved config as JSON |
 | `eval --defs` | also show which module defined which option, and at what priority |
 | `check` | evaluate and report assertions / warnings |
 | `options` | list every declared option with its type, default and origin |
+| `flake` | default host, hosts, inputs and lock state |
+| `lock` | re-pin `inputs` into `arch-lua.lock` |
 | `hosts` | list hosts from `flake-or-init.lua` |
 | `version` | print the version |
 
 Flags: `--host NAME`, `--repo DIR`, `--entry FILE`, `--json`, `--out FILE`.
+
+### Flake-style selection
+
+```
+arch-lua plan              # default host, repo found above the cwd
+arch-lua plan .#desktop    # host "desktop" from the repo in .
+arch-lua plan /srv/cfg#web # absolute path
+```
+
+`flake-or-init.lua` plays the role of `flake.nix` (`default`, `hosts`, `inputs`),
+`arch-lua.lock` the role of `flake.lock`, and `arch-lua flake` / `arch-lua lock`
+the role of `nix flake show` / `nix flake lock`. What can honestly be pinned is
+the input *specification* — see `docs/flake.md` for why the lock says `digest`
+and not `narHash`.
 
 ## The DSL
 
@@ -161,14 +199,16 @@ accepts a plain boolean or an option-path string (`lib.mkIf("services.sway.enabl
 ## Layout
 
 ```
-flake-or-init.lua     entry point: hosts + default (the flake.nix role)
+flake-or-init.lua     entry point: hosts, default, inputs (the flake.nix role)
+arch-lua.lock         pinned input specs (the flake.lock role)
 hosts/desktop.lua     machine-specific overrides
 modules/base.lua      option surface + baseline (packages, files, users, systemd)
 modules/sway.lua      compositor module
 modules/files/        templates, loaded with lib.load()
-lib/                  the engine (options, types, merge, eval, plan, json, sha256)
+lib/                  the engine (options, types, merge, eval, plan, json, sha256,
+                      scaffold, flakeref, lock)
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 117 checks, no framework
+tests/                plain-Lua tests: 150 checks, no framework
 ```
 
 `/etc/arch-lua/` (bootstrap), `/var/lib/arch-lua/` (generations, backups) and
@@ -193,5 +233,6 @@ Being explicit, because "NixOS on Arch" is mostly a promise about guarantees:
 | Purity / hermetic builds | **no**: AUR `makepkg` runs unsandboxed |
 | Atomic filesystem snapshots | **no**: no btrfs/zfs assumption. Rollback restores files and reinstalls recorded versions from the pacman cache when available |
 
-Read `docs/architecture.md` for how evaluation works and `docs/roadmap.md` for
-what gets built next.
+Read `docs/architecture.md` for how evaluation works, `docs/flake.md` for the
+flake mapping and its honest limits, and `docs/roadmap.md` for what gets built
+next.

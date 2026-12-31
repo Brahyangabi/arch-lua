@@ -1,9 +1,14 @@
 # Roadmap
 
-Milestone 1 is done: evaluation, merging, priorities, assertions, manifest.
-The remaining work is the reconciler, which is where the interesting failure
-modes live. Decisions below were made up front so later steps do not relitigate
-them.
+Done so far:
+
+- **Milestone 1 — evaluator**: options, types, merging, priorities, `mkIf`,
+  assertions, cycle detection, desired-state manifest.
+- **Milestone 1.5 — bootstrap**: `arch-lua init`, flake-style `path#host`
+  selection, `arch-lua.lock` with per-input digests, `arch-lua flake`/`lock`.
+
+Next is the reconciler, which is where the interesting failure modes live.
+Decisions below were made up front so later steps do not relitigate them.
 
 ## Decisions already taken
 
@@ -46,8 +51,10 @@ them.
 
 - `types.submodule` so `files`, `users` and `systemd` get per-entry defaults and
   type checking (and typos in keys are caught during evaluation, not in the plan).
-- `arch-lua.lock`: pinned package versions and an optional Arch Linux Archive date,
-  so a rebuild can be closer to reproducible. AUR stays explicitly best-effort.
+- Extend `arch-lua.lock` (which already pins input *specs*) with content digests
+  and a `resolved` field once inputs are actually fetched: an Arch Linux Archive
+  date for repo packages, and package versions per generation. AUR stays
+  explicitly best-effort.
 - Secrets: `age`/`sops` behind a backend interface, decrypted at apply time to the
   target path, never logged, never in the manifest.
 - `PKGBUILD` installing to `/usr/lib/arch-lua` + `/usr/bin/arch-lua`, and

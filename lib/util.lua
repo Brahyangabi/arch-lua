@@ -142,6 +142,28 @@ function M.splitPath(s)
   return parts
 end
 
+--- Collapse '.', '..' and duplicate separators in an absolute path.
+function M.normalizePath(p)
+  local absolute = p:sub(1, 1) == "/"
+  local parts = {}
+  for seg in p:gmatch("[^/]+") do
+    if seg == ".." then
+      if #parts > 0 then parts[#parts] = nil end
+    elseif seg ~= "." then
+      parts[#parts + 1] = seg
+    end
+  end
+  local out = table.concat(parts, "/")
+  if absolute then return "/" .. out end
+  return out ~= "" and out or "."
+end
+
+--- Resolve `p` against `base` into an absolute, normalised path.
+function M.absPath(base, p)
+  if p:sub(1, 1) == "/" then return M.normalizePath(p) end
+  return M.normalizePath(base .. "/" .. p)
+end
+
 --- Human readable byte count, used by `plan`.
 function M.humanBytes(n)
   local units = { "B", "KiB", "MiB", "GiB" }
