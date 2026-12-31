@@ -15,6 +15,7 @@
 local U = require("lib.util")
 local Json = require("lib.json")
 local Sha = require("lib.sha256")
+local Services = require("lib.services")
 
 local M = {}
 
@@ -36,9 +37,19 @@ local function sortedUnique(list)
   return out
 end
 
-local function buildPackages(archLua)
+local function buildPackages(archLua, services)
   local explicit = archLua.packages or {}
   local aur = archLua.aurPackages or {}
+  if services then
+    local merged = {}
+    for _, p in ipairs(explicit) do merged[#merged + 1] = p end
+    for _, p in ipairs(services.packages) do merged[#merged + 1] = p end
+    explicit = merged
+    merged = {}
+    for _, p in ipairs(aur) do merged[#merged + 1] = p end
+    for _, p in ipairs(services.aurPackages) do merged[#merged + 1] = p end
+    aur = merged
+  end
   if U.isArray(aur) and #aur > 0 and archLua.allowAur == false then
     fail("archLua.aurPackages is set but archLua.allowAur is false")
   end
@@ -257,6 +268,32 @@ local function checkPkg(name, list, field)
   end
 end
 
+--- Accounts declared by a service and by the profile are the same person.
+-- The profile wins on every field, except `groups`, which is a set of
+-- memberships: a service adding `docker` must not drop `wheel`.
+local function mergeAccounts(fromServices, fromConfig)
+  local out = {}
+  for name, entry in pairs(fromServices or {}) do
+    out[name] = U.copy(entry.spec)
+  end
+  for name, spec in pairs(fromConfig or {}) do
+    local base = out[name] or {}
+    local merged = U.deepMerge(base, spec)
+    local groups, seen = {}, {}
+    for _, list in ipairs({ base.groups or {}, spec.groups or {} }) do
+      for _, g in ipairs(list) do
+        if not seen[g] then
+          seen[g] = true
+          groups[#groups + 1] = g
+        end
+      end
+    end
+    if #groups > 0 then merged.groups = groups end
+    out[name] = merged
+  end
+  return out
+end
+
 --- Build the desired-state manifest from a resolved config.
 -- Returns { manifest = <table>, hash = "<sha256 of encoded manifest>" }.
 function M.build(config, opts)
@@ -291,6 +328,11 @@ function M.build(config, opts)
     return value
   end
 
+  local services = Services.expand(config.services)
+  for _, w in ipairs(services.warnings) do
+    warnings[#warnings + 1] = string.format("%s: %s", w.origin, w.message)
+  end
+
   local repos = buildRepos(archLua.repos)
   if #repos > 0 and config.files and config.files["/etc/pacman.conf"] ~= nil then
     fail("archLua.repos and files[\"/etc/pacman.conf\"] both claim /etc/pacman.conf.\n"..
@@ -298,8 +340,36 @@ function M.build(config, opts)
       "  a managed copy of the whole file would fight it. Keep one of the two.")
   end
 
+  -- files: the profile's own, then the services'; the same path from both is
+  -- a configuration mistake worth naming, not a merge order to guess at
+  local files = buildFiles(config.files, "config.files")
+  for _, path in ipairs(U.sortedKeys(services.files)) do
+    local entry = services.files[path]
+    for _, existing in ipairs(files) do
+      if existing.path == path then
+        fail("files and %s both declare %s\n  keep one of them", entry.origin, path)
+      end
+    end
+    files[#files + 1] = buildFile(path, entry.spec, entry.origin)
+  end
+  table.sort(files, function(a, b) return a.path < b.path end)
+
+  local userSpecs = mergeAccounts(services.users, users.users)
+  local groupSpecs = mergeAccounts(services.groups, users.groups)
+
+  local unitSpecs = {}
+  for unit in pairs(services.units) do unitSpecs[unit] = { enable = true } end
+  for unit, spec in pairs(systemd.services or {}) do
+    unitSpecs[unit] = U.deepMerge(unitSpecs[unit] or {}, spec)
+  end
+  local userUnitSpecs = {}
+  for unit in pairs(services.userUnits) do userUnitSpecs[unit] = { enable = true } end
+  for unit, spec in pairs((systemd.user or {}).services or {}) do
+    userUnitSpecs[unit] = U.deepMerge(userUnitSpecs[unit] or {}, spec)
+  end
+
   local manifest = {
-    schema = 2,
+    schema = 3,
     host = archLua.hostName,
     settings = {
       stateDir = setting(archLua.stateDir, "/var/lib/arch-lua", "stateDir"),
@@ -307,16 +377,17 @@ function M.build(config, opts)
       aurHelper = setting(archLua.aurHelper, "paru", "aurHelper"),
       keep = archLua.keepPackages or {},
     },
-    packages = buildPackages(archLua),
+    packages = buildPackages(archLua, services),
     repos = repos,
-    files = buildFiles(config.files, "config.files"),
+    files = files,
+    services = { enabled = Json.array(services.enabled) },
     users = {
-      users = users.users or {},
-      groups = users.groups or {},
+      users = userSpecs,
+      groups = groupSpecs,
     },
     systemd = {
-      services = (systemd.services or {}),
-      userServices = ((systemd.user or {}).services or {}),
+      services = unitSpecs,
+      userServices = userUnitSpecs,
     },
   }
 
@@ -382,6 +453,12 @@ function M.render(result, opts)
       local trusted = repo.fingerprints and ("key " .. repo.fingerprints[1]) or "no key declared"
       line("    %-24s %s  (%s)", repo.name, where, trusted)
     end
+  end
+
+  local enabledServices = (m.services and m.services.enabled) or {}
+  if #enabledServices > 0 then
+    line("")
+    listLine("services", enabledServices)
   end
 
   line("")

@@ -92,6 +92,12 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `generations [--json]` | list what each apply did |
 | `rollback [N]` | undo the newest generation (or everything newer than `N`): restore the files it replaced, with `--packages` the versions the cache still has |
 | `gc [--keep N]` | forget old generations and their backups; the newest complete one always survives |
+
+`services.<name>.enable` is the shorthand for the things that always travel
+together: a package, a unit, a group and a config file. Six definitions ship
+(`bluetooth`, `cups`, `docker`, `openssh`, `syncthing`, `tailscale`); a
+definition is one file and is expanded before the manifest is built, so
+`apply`, `rollback` and `gc` see ordinary actions. See `docs/services.md`.
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
 | `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
 | `eval` | print the fully resolved config as JSON |

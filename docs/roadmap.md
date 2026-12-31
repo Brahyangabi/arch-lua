@@ -57,6 +57,15 @@ the `io.popen` boundary and survives the process being killed; atomic
 `.arch-lua-tmp` + rename is still to do (a failed write leaves the old file
 intact today only because writes happen after the backup).
 
+## Milestone 2.5 — the services layer (done)
+
+`services.<name>.enable` as one declaration that expands into a package, a
+unit, a group, an account and a config file — the mechanism NixOS's 20k modules
+are built on, with six definitions in `lib/services/`. Expanded in
+`lib/plan.lua` before the manifest exists, so nothing downstream knows services
+are a thing. `docs/services.md` has the contract and the limits (no restart on
+change, no firewall, no secrets).
+
 ## Milestone 3 — rollback
 
 - ✅ `/var/lib/arch-lua/generations/NNNN.json`: the applied manifest, the action
