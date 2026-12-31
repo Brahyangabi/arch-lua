@@ -13,11 +13,13 @@ return {
         "kitty", "kitty-shell-integration", "kitty-terminfo", "tmux", "zellij",
         -- replace the usual suspects
         "eza", "bat", "fd", "ripgrep", "sd", "dust", "duf", "procs", "bottom",
-        "tealdeer", "just", "entr", "jq", "yq", "tree", "watch", "file", "less",
+        -- `watch` is not a package: /usr/bin/watch comes from procps-ng
+        "tealdeer", "just", "entr", "jq", "yq", "tree", "file", "less",
         -- editing from a terminal
         "neovim", "tree-sitter", "tree-sitter-cli", "tree-sitter-lua",
         "tree-sitter-markdown", "tree-sitter-vim", "tree-sitter-query",
-        "git", "lazygit", "delta", "github-cli",
+        -- the binary is `delta`, the package is git-delta
+        "git", "lazygit", "git-delta", "github-cli",
       }),
     },
   },

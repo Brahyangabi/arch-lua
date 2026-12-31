@@ -8,7 +8,11 @@ return {
         "steam", "steam-devices", "gamescope", "gamemode", "mangohud",
         "lib32-mesa", "lib32-vulkan-intel", "lib32-vulkan-radeon",
         "lib32-libglvnd", "lib32-gcc-libs", "vulkan-icd-loader",
-        "wine", "winetricks", "vkd3d", "dxvk",
+        -- not "dxvk": nothing in the repos is named that, only packages that
+        -- *provide* it (chaotic-aur's dxvk-async-git / dxvk-mingw-git), so
+        -- naming it here makes pacman install an arbitrary variant after a
+        -- provider prompt
+        "wine", "winetricks", "vkd3d",
         "ntsync-autoload", "v4l2loopback-dkms", "v4l2loopback-utils",
         "droidcam-obs-plugin",
       }),

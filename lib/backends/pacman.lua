@@ -130,6 +130,36 @@ function M.plan(ctx, manifest, state, opts)
   for _, p in ipairs(promoteAur) do promotes[#promotes + 1] = p end
   table.sort(promotes)
 
+  -- A declared name that no repository has cannot be installed, and pacman
+  -- aborts the *whole* transaction for it: one typo and 47 good packages do
+  -- not install, which is exactly what happened with "delta" (the package is
+  -- git-delta) and "watch" (a binary from procps-ng).
+  if state.available and #manifest.packages.explicit > 0 then
+    local ok, out = Tools.query(ctx, pacman(ctx, { "-Ssq" }))
+    if ok then
+      local known = {}
+      for line in out:gmatch("[^\n]+") do
+        local name = line:match("^(%S+)$")
+        if name then known[name] = true end
+      end
+      if next(known) ~= nil then
+        local unknown = {}
+        for _, p in ipairs(manifest.packages.explicit) do
+          -- a name that is only a *provider* is not in -Ssq either, which is
+          -- the point: pacman cannot install "dxvk", only something that
+          -- provides it
+          if not known[p] and not state.installed[p] then unknown[#unknown + 1] = p end
+        end
+        if #unknown > 0 then
+          Tools.warn(ctx,
+            "%d declared package(s) match no package in the configured repos; " ..
+            "pacman will abort the whole install for them: %s",
+            #unknown, table.concat(unknown, ", "))
+        end
+      end
+    end
+  end
+
   -- A profile that declares a repo and then builds from the AUR what that repo
   -- already ships is doing the slow thing by accident. The synced database can
   -- answer this without touching the network.

@@ -22,6 +22,10 @@ case "$1" in
     done
     exit 0 ;;
   -Syu)  exit 0 ;;
+  -Ssq)
+    [ -f "$STATE/allpackages" ] || exit 1
+    cat "$STATE/allpackages"
+    exit 0 ;;
   -Sl)
     shift
     [ -f "$STATE/repo_$1" ] || exit 1

@@ -165,6 +165,26 @@ H.describe("apply/transaction", function()
 end)
 
 H.describe("apply/files", function()
+  H.it("names a declared package that no repository has", function()
+    -- pacman aborts the whole transaction for one unknown target, so a typo
+    -- must show up in the plan, not halfway through an install
+    sandbox(profile([[
+  config = { archLua = { hostName = "t", packages = { "git", "delta", "watch" } } },
+]]), function(env)
+      local f = assert(io.open(env.tools.stateDir .. "/allpackages", "w"))
+      f:write("git\npacman\ngit-delta\n")
+      f:close()
+
+      local out = env.cli("plan")
+      H.contains(out, "2 declared package(s) match no package")
+      H.contains(out, "delta")
+      H.contains(out, "watch")
+
+      -- and nothing is invented to hide it
+      H.ok(not out:find("install 2 package", 1, true), "the typo is reported, not installed")
+    end)
+  end)
+
   H.it("backs up the previous content before overwriting", function()
     sandbox(SIMPLE, function(env)
       env.write("/etc/thing.conf", "old=1\n")

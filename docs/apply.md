@@ -88,6 +88,14 @@ is missing the backend warns, plans the file/user/unit work anyway, and says so
 on stderr. Removal requires `archLua.prune = true`, minus `keepPackages`, minus
 `--no-remove`.
 
+Before planning installs, `pacman -Ssq` is asked for every package name the
+configured repos have. A declared name that is missing from that list is
+reported: pacman aborts the *whole* transaction for one unknown target, so a
+single typo means 47 good packages do not install either. (`delta` is
+`git-delta`; `watch` is a binary from `procps-ng`; `dxvk` is only a name other
+packages *provide*, which is why declaring it produces a provider prompt instead
+of a package.)
+
 When the profile declares both a repo and AUR packages, `pacman -Sl <repo>` is
 asked which of them the repo already ships — a profile that declares
 chaotic-aur and then builds `zen-browser-bin` from the AUR is doing the slow
