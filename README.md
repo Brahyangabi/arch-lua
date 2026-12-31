@@ -308,6 +308,7 @@ Being explicit, because "NixOS on Arch" is mostly a promise about guarantees:
 | Purity / hermetic builds | **no**: AUR `makepkg` runs unsandboxed |
 | Atomic filesystem snapshots | **no**: no btrfs/zfs assumption. Rollback restores files and reinstalls recorded versions from the pacman cache when available |
 
-Read `docs/architecture.md` for how evaluation and reconciliation work,
+Read `docs/modules.md` for writing your own module (including a "coming from
+Luau" table), `docs/architecture.md` for how evaluation and reconciliation work,
 `docs/apply.md` for the transaction and its backends, `docs/flake.md` for the
 flake mapping and its honest limits, and `docs/roadmap.md` for what is next.
