@@ -15,6 +15,81 @@ local function evaluate()
   return Plan.build(result.config, { host = result.host }), result
 end
 
+H.describe("examples/import-packages", function()
+  local Helpers = require("helpers")
+
+  --- Copy the example to a temp dir and give it fake pacman state.
+  local function copy(extra)
+    local tmp = os.tmpname() .. "-import"
+    os.execute("cp -r " .. ("'" .. ROOT .. "'") .. " " .. ("'" .. tmp .. "'"))
+    os.execute("rm -rf " .. ("'" .. tmp .. "/.git'"))
+    local tools = Helpers.fakeTools(tmp)
+    local f = assert(io.open(tools.stateDir .. "/explicit", "w"))
+    f:write("firefox\nnoctalia\nniri\n")
+    f:close()
+    local g = assert(io.open(tools.stateDir .. "/foreign", "w"))
+    g:write("sklauncher-bin\n")
+    g:close()
+    for name, content in pairs(extra or {}) do
+      local h = assert(io.open(tmp .. "/" .. name, "w"))
+      h:write(content)
+      h:close()
+    end
+    return tmp, tools
+  end
+
+  H.it("does not repeat packages the modules already declare", function()
+    local tmp, tools = copy()
+    local out, code = Helpers.cliText("import-packages --force", tmp,
+      { ARCH_LUA_PACMAN = tools.toolPath .. "/pacman" })
+    H.eq(code, 0)
+    H.contains(out, "already declared by a module")
+
+    local f = assert(io.open(tmp .. "/modules/packages.lua", "r"))
+    local text = f:read("a")
+    f:close()
+    H.contains(text, '"firefox"')
+    H.ok(not text:find('"noctalia"', 1, true), "noctalia belongs to modules/niri.lua")
+    H.ok(not text:find('"niri"', 1, true), "niri belongs to modules/niri.lua")
+    H.ok(not text:find('"sklauncher-bin"', 1, true), "declared AUR package skipped")
+
+    -- and the result still evaluates
+    local _, checkCode = Helpers.cli("check", tmp)
+    H.eq(checkCode, 0)
+    os.execute("rm -rf " .. ("'" .. tmp .. "'"))
+  end)
+
+  H.it("explains a package declared in both lists", function()
+    local tmp, tools = copy({
+      ["modules/packages.lua"] = [[
+return {
+  config = {
+    archLua = {
+      packages = {},
+      aurPackages = { "noctalia" },
+    },
+  },
+}
+]],
+    })
+    local out, code = Helpers.cliText("check", tmp,
+      { ARCH_LUA_PACMAN = tools.toolPath .. "/pacman" })
+    H.eq(code, 1)
+    H.contains(out, "listed in both archLua.packages and archLua.aurPackages")
+    H.contains(out, "keep exactly one declaration")
+    H.contains(out, "chaotic-aur")
+
+    -- the fix is one command, and it must work even though the profile is broken
+    local fixOut, fixCode = Helpers.cliText("import-packages --force", tmp,
+      { ARCH_LUA_PACMAN = tools.toolPath .. "/pacman" })
+    H.eq(fixCode, 0)
+    H.contains(fixOut, "does not build yet")
+    local _, afterCode = Helpers.cli("check", tmp, { ARCH_LUA_PACMAN = tools.toolPath .. "/pacman" })
+    H.eq(afterCode, 0)
+    os.execute("rm -rf " .. ("'" .. tmp .. "'"))
+  end)
+end)
+
 H.describe("examples/cachyos-niri", function()
   H.it("evaluates with no assertion failures", function()
     local built, result = evaluate()

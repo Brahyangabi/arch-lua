@@ -46,7 +46,13 @@ local function buildPackages(archLua)
   for _, p in ipairs(explicit) do explicitSet[p] = true end
   for _, p in ipairs(aur) do
     if explicitSet[p] then
-      fail("package '%s' is listed in both archLua.packages and archLua.aurPackages", p)
+      fail("package '%s' is listed in both archLua.packages and archLua.aurPackages%s", p,
+        "\n  keep exactly one declaration; the other list is what pacman is told to use."
+        .. "\n  on a system with an AUR mirror repo (chaotic-aur, CachyOS) the package comes"
+        .. "\n  from pacman, so it belongs in archLua.packages."
+        .. "\n  a generated modules/packages.lua repeats what the feature modules already"
+        .. "\n  declare: re-run `arch-lua import-packages` (--force) after this change,"
+        .. "\n  or delete the line from the generated file.")
     end
   end
   return {

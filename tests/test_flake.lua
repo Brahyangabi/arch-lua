@@ -133,8 +133,16 @@ H.describe("flake/cli", function()
   H.it("plan warns when the lock is stale", function()
     local files = Helpers.repo([[
 return {
-  options = { a = { x = { type = types.str, default = "d" } } },
-  config = {},
+  options = {
+    a = { x = { type = types.str, default = "d" } },
+    archLua = {
+      hostName = { type = types.str },
+      packages = { type = types.listOf(types.package), default = {} },
+      stateDir = { type = types.path, default = "/var/lib/arch-lua" },
+      runDir = { type = types.path, default = "/run/arch-lua" },
+    },
+  },
+  config = { archLua = { hostName = "t" } },
 }
 ]])
     files["flake-or-init.lua"] = [[

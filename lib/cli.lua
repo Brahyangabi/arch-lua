@@ -424,7 +424,37 @@ commands["import-packages"] = function(flags, scriptDir, positional)
     return 0
   end
 
-  local text = Scaffold.renderPackages({ native = native, foreign = foreign })
+  -- Never repeat what a module already declares: that is a hard error later
+  -- ("listed in both ..."), and the feature module is the better owner.
+  local declared = {}
+  local okBuilt, built = pcall(Plan.build, result.config, { host = result.host })
+  if okBuilt then
+    for _, p in ipairs(built.manifest.packages.explicit) do declared[p] = true end
+    for _, p in ipairs(built.manifest.packages.aur) do declared[p] = true end
+  else
+    -- The usual reason to run this command is a profile that does not build
+    -- yet (a package declared twice by a previous import). Use the resolved
+    -- config directly so the command can still fix the problem it reports.
+    io.stderr:write(string.format(
+      "note: the profile does not build yet (%s)\n"
+      .. "  filtering against the resolved config so this run can fix it\n",
+      tostring(built):gsub("\n.*", "")))
+    for _, p in ipairs(result.config.archLua.packages or {}) do declared[p] = true end
+    for _, p in ipairs(result.config.archLua.aurPackages or {}) do declared[p] = true end
+  end
+
+  local function keep(list)
+    local out, skipped = {}, 0
+    for _, p in ipairs(list) do
+      if declared[p] then skipped = skipped + 1 else out[#out + 1] = p end
+    end
+    return out, skipped
+  end
+
+  local nativeKeep, nativeSkipped = keep(native)
+  local foreignKeep, foreignSkipped = keep(foreign)
+
+  local text = Scaffold.renderPackages({ native = nativeKeep, foreign = foreignKeep })
   if flags["dry-run"] then
     io.write(text)
     return 0
@@ -441,7 +471,13 @@ commands["import-packages"] = function(flags, scriptDir, positional)
   if not f then error("arch-lua: cannot write " .. path .. ": " .. tostring(err), 0) end
   f:write(text)
   f:close()
-  io.write(string.format("wrote %s: %d package(s), %d AUR\n", rel, #native, #foreign))
+  io.write(string.format("wrote %s: %d package(s), %d AUR\n",
+    rel, #nativeKeep, #foreignKeep))
+  local skipped = nativeSkipped + foreignSkipped
+  if skipped > 0 then
+    io.write(string.format(
+      "  %d already declared by a module (not repeated here)\n", skipped))
+  end
   return 0
 end
 
@@ -607,8 +643,38 @@ commands.check = function(flags, scriptDir, positional)
   if #result.assertions > 0 then
     failAssertions(result)
   end
-  writeOut(string.format("ok: %s evaluated, %d options, %d module(s), 0 assertion failures",
-    result.host, result.optionCount, #result.modules), flags)
+
+  -- Evaluation alone is not "valid": the manifest validates package lists and
+  -- file specs, and that is where a duplicate declaration ("listed in both
+  -- packages and aurPackages") is caught. check should be the command that
+  -- finds it, not plan.
+  local ok, built = pcall(Plan.build, result.config, { host = result.host })
+  if not ok then
+    if flags.json then
+      writeOut(Json.encode({ host = result.host, valid = false,
+        error = tostring(built) }, { indent = 2 }), flags)
+    else
+      io.stderr:write(tostring(built):gsub("^arch%-lua: ", "arch-lua: ") .. "\n")
+    end
+    return 1
+  end
+
+  local warnings = #(built.warnings or {})
+  local summary = string.format(
+    "ok: %s evaluated, %d options, %d module(s), 0 assertion failures, manifest valid",
+    result.host, result.optionCount, #result.modules)
+  if flags.json then
+    writeOut(Json.encode({
+      host = result.host, valid = true, options = result.optionCount,
+      modules = #result.modules, assertions = 0, warnings = warnings,
+      manifestHash = built.hash,
+    }, { indent = 2 }), flags)
+  else
+    writeOut(summary, flags)
+    for _, w in ipairs(built.warnings or {}) do
+      io.stderr:write("warning: " .. w .. "\n")
+    end
+  end
   return 0
 end
 

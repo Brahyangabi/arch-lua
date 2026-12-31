@@ -57,6 +57,9 @@ return {
     archLua = {
       packages = lib.mkIf(function(cfg) return cfg.niri.enable end, {
         "niri", "xwayland-satellite", "xorg-xwayland",
+        -- CachyOS mirrors chaotic-aur, so these AUR packages arrive through
+        -- pacman: they belong in `packages`, not `aurPackages`
+        "noctalia", "oniri",
         "seatd", "polkit", "xdg-desktop-portal-gnome", "xdg-desktop-portal-gtk",
         -- noctalia for its widgets; the bar and launcher stay waybar + wofi
         "waybar", "wofi", "mako", "wl-clipboard", "grim", "slurp", "satty",
@@ -65,7 +68,7 @@ return {
       }),
 
       aurPackages = lib.mkIf(function(cfg) return cfg.niri.enable end, {
-        "noctalia", "oniri", "xwaylandvideobridge",
+        "xwaylandvideobridge",
       }),
     },
 

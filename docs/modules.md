@@ -195,7 +195,7 @@ concatenation (handy for `extraConfig` options).
 ## The edit loop
 
 ```sh
-arch-lua check                  # does it evaluate? assertions first
+arch-lua check                  # evaluate, assertions, and validate the manifest
 arch-lua options                # what exists, with type, default and origin
 arch-lua eval --defs            # which module defined each value, at what priority
 arch-lua plan --diff            # what apply would change, as a list

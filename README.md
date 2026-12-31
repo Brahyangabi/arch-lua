@@ -94,7 +94,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
 | `eval` | print the fully resolved config as JSON |
 | `eval --defs` | also show which module defined which option, and at what priority |
-| `check` | evaluate and report assertions / warnings |
+| `check` | evaluate, run assertions, validate the manifest (catches a package declared twice) |
 | `options` | list every declared option with its type, default and origin |
 | `flake` | default host, hosts, inputs and lock state |
 | `lock` | re-pin `inputs` into `arch-lua.lock` |
