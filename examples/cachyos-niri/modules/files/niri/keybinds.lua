@@ -160,6 +160,10 @@ return function(cfg)
     { "Mod+WheelScrollLeft", "{ focus-column-left; }" },
     { "Mod+CTRL+WheelScrollRight", "{ move-column-right; }" },
     { "Mod+CTRL+WheelScrollLeft", "{ move-column-left; }" },
+    { "Mod+Shift+WheelScrollDown", "{ focus-column-right; }" },
+    { "Mod+Shift+WheelScrollUp", "{ focus-column-left; }" },
+    { "Mod+CTRL+Shift+WheelScrollDown", "{ move-column-right; }" },
+    { "Mod+CTRL+Shift+WheelScrollUp", "{ move-column-left; }" },
   }) do
     -- these carry their own braces because of the cooldown-ms attribute
     line(string.format("    %-36s %s", entry[1], entry[2]))

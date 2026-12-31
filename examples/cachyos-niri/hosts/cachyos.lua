@@ -45,9 +45,9 @@ return {
       outputMode = "1920x1080@060.049";
       outputScale = 1.2;
 
-      extraConfig = lib.dedent([[
-        // machine specific extras go here
-      ]]);
+      -- appended verbatim to misc.kdl; empty means the file ends where the
+      -- template ends
+      extraConfig = "";
     };
 
     shell = { enable = true };
