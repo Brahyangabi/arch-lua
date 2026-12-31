@@ -1,0 +1,28 @@
+#!/usr/bin/env lua
+-- arch-lua -- declarative Arch Linux, evaluated in Lua.
+--
+-- This launcher only fixes up package.path (so `require("lib.*")` works both
+-- from a dev checkout and from /usr/lib/arch-lua) and hands over to the CLI.
+
+local function dirOf(path)
+  return path:match("^(.*)/[^/]*$") or "."
+end
+
+local function scriptPath()
+  local src = debug.getinfo(1, "S").source
+  if src:sub(1, 1) == "@" then return src:sub(2) end
+  return "bin/arch-lua"
+end
+
+local binDir = dirOf(scriptPath())
+local codeRoot = dirOf(binDir)
+
+package.path = table.concat({
+  codeRoot .. "/?.lua",
+  codeRoot .. "/lib/?.lua",
+  binDir .. "/?.lua",
+  package.path,
+}, ";")
+
+local Cli = require("lib.cli")
+os.exit(Cli.main(arg, binDir))

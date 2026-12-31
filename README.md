@@ -1,1 +1,197 @@
 # arch-lua
+
+Declarative Arch Linux, in Lua — the *evaluation model* of NixOS without pretending
+to have its guarantees.
+
+Milestone 1 (this commit) is the **evaluator**: modules, options, types, merging,
+priorities, `mkIf`, assertions, cycle detection, and a rendered desired-state
+manifest. Nothing on the system is read, written, installed or reloaded. The
+reconciler comes next.
+
+```
+$ ./bin/arch-lua plan
+arch-lua plan -- host desktop
+
+  packages    base, fd, git, grim, htop, jq, linux, linux-firmware,
+              man-db, neovim, networkmanager, noto-fonts, openssh,
+              pipewire, pipewire-pulse, ripgrep, slurp, sudo, sway,
+              swaybg, swayidle, swaylock, systemd, ttf-jetbrains-mono,
+              vim, wireplumber, wl-clipboard, wofi, xorg-xwayland
+  prune       no (additive)
+
+  files       3 managed
+    /etc/sway/config            1.4 KiB  0644 root:root  45d6f1903ffc01fa
+    /etc/sway/host-extra.conf      79 B  0644 root:root  17d95eb0009c2e20
+    /etc/vconsole.conf             37 B  0644 root:root  84e2e668efb3f9fd
+
+  users       1 user(s), 3 group(s)
+              brahyan
+              audio, video, wheel
+
+  units       1 system, 1 user
+              fstrim.timer
+              swaybg
+
+  manifest    sha256:e471ef7545c9227f534ded7dae73792dd764d96e4db7a04e5e77575522d8f6ac
+
+  (dry run: nothing was installed, written or reloaded)
+```
+
+## Requirements
+
+- Lua 5.4 (`pacman -S lua` on Arch, `lua5.4` on Debian)
+- nothing else. No luarocks, no vendored libraries: JSON and SHA-256 are in-tree,
+  because a config tool that needs a package manager to install itself is not a
+  config tool you want in your boot path.
+
+## Commands
+
+| command | what it does |
+|---|---|
+| `plan` | render the desired-state manifest (dry run; the default) |
+| `eval` | print the fully resolved config as JSON |
+| `eval --defs` | also show which module defined which option, and at what priority |
+| `check` | evaluate and report assertions / warnings |
+| `options` | list every declared option with its type, default and origin |
+| `hosts` | list hosts from `flake-or-init.lua` |
+| `version` | print the version |
+
+Flags: `--host NAME`, `--repo DIR`, `--entry FILE`, `--json`, `--out FILE`.
+
+## The DSL
+
+A host is a module. Modules are plain Lua tables returning `imports`, `options`,
+`config`, `assertions` and `warnings`.
+
+```lua
+-- hosts/desktop.lua
+return {
+  imports = { "modules/base.lua", "modules/sway.lua" },
+
+  config = {
+    archLua = {
+      hostName = "desktop";
+      packages = { "neovim", "ripgrep", "jq" };   -- merges with base.lua's list
+      prune = false;
+    };
+
+    services = {
+      sway = { enable = true; terminal = "foot"; gaps = 10 };
+    };
+
+    users = {
+      users = {
+        brahyan = { groups = { "wheel", "video" }; shell = "/bin/bash" };
+      };
+    };
+
+    files = {
+      ["/etc/vconsole.conf"] = { text = "KEYMAP=br-abnt2\n"; mode = "0644" };
+      ["/etc/sway/host-extra.conf"] =
+        lib.mkIf(function(cfg) return cfg.services.sway.enable end, { text = "..."; });
+    };
+  },
+}
+```
+
+```lua
+-- modules/sway.lua
+return {
+  options = {
+    services = {
+      sway = {
+        enable   = { type = types.bool, default = false, description = "Enable sway." };
+        terminal = { type = types.str,  default = "foot" };
+        gaps     = { type = types.port, default = 4 };
+      },
+    },
+  },
+
+  config = {
+    archLua = {
+      packages = lib.mkIf(function(cfg) return cfg.services.sway.enable end, { "sway", "swayidle" });
+    },
+    files = {
+      ["/etc/sway/config"] = lib.mkIf(
+        function(cfg) return cfg.services.sway.enable end,
+        { text = function(cfg) return renderSway(cfg) end }
+      ),
+    },
+  },
+}
+```
+
+### The one thing Lua forces you to do differently
+
+Nix is lazy; Lua is not. Anything that depends on *other* options must be a
+function, because option values do not exist yet while modules are loading:
+
+```lua
+text       = function(cfg) return render(cfg) end          -- file content
+lib.mkIf(function(cfg) return cfg.x.enable end, { ... })   -- condition
+assertion  = function(cfg) return #cfg.archLua.packages > 0 end
+```
+
+The engine calls those functions with the fully resolved config, so cycles are
+still detected and reported instead of hanging. Reading `config.foo` directly
+while a module loads produces an error that shows the fix. `lib.mkIf` also
+accepts a plain boolean or an option-path string (`lib.mkIf("services.sway.enable", ...)`).
+
+### Semantics you get
+
+- **Types** — `bool`, `int`, `port`, `str`, `path`, `package`, `lines`, `attrs`,
+  `listOf`, `attrsOf`, `enum`, `nullOr`, `oneOf`. Invalid definitions are
+  reported with the module and line that defined them.
+- **Merging** — lists concatenate, `lines` join, attrsets merge per key.
+- **Priority first, then merge** — as in NixOS: `mkForce` (50) beats normal (100)
+  beats `mkDefault` (1000); only the winning priority merges. So `mkForce` really
+  replaces a list instead of appending to it.
+- **Ordering** — `mkBefore` (500) / `mkAfter` (1500) / `mkOrder n` order list
+  elements within the winning priority.
+- **Conflicts** — two definitions at the same priority with different values is
+  an error listing every origin and the way out.
+- **`mkIf`** — works on option paths *and* inside values: `files = { ["/etc/x"] =
+  lib.mkIf(cond, {...}) }` drops the key when false; a dropped element inside a
+  list is removed too.
+- **Assertions** — collected (not fail-fast), so you see all of them at once;
+  they block `plan` the same way they would block an apply.
+- **Imports** — resolved relative to the importing file, then the repo root;
+  deduplicated; cycles reported.
+
+## Layout
+
+```
+flake-or-init.lua     entry point: hosts + default (the flake.nix role)
+hosts/desktop.lua     machine-specific overrides
+modules/base.lua      option surface + baseline (packages, files, users, systemd)
+modules/sway.lua      compositor module
+modules/files/        templates, loaded with lib.load()
+lib/                  the engine (options, types, merge, eval, plan, json, sha256)
+bin/arch-lua          launcher
+tests/                plain-Lua tests: 117 checks, no framework
+```
+
+`/etc/arch-lua/` (bootstrap), `/var/lib/arch-lua/` (generations, backups) and
+`/run/arch-lua/` (lock, staging plan) are the reconciler's territory and are not
+touched yet — see `docs/roadmap.md`.
+
+## Tests
+
+```
+make test          # or: lua tests/run.lua
+```
+
+## What this cannot do
+
+Being explicit, because "NixOS on Arch" is mostly a promise about guarantees:
+
+| NixOS | here |
+|---|---|
+| Declarative modules, options, types, priorities | **yes**, faithfully |
+| Generations + rollback | **planned**: desired-state snapshots, pre-overwrite `/etc` backups, recorded package versions. Not atomic; no bootloader entries, no kernel switch |
+| Reproducibility | **no**: Arch is rolling and pacman is not content-addressed. Best effort is a version lock plus the Arch Linux Archive |
+| Purity / hermetic builds | **no**: AUR `makepkg` runs unsandboxed |
+| Atomic filesystem snapshots | **no**: no btrfs/zfs assumption. Rollback restores files and reinstalls recorded versions from the pacman cache when available |
+
+Read `docs/architecture.md` for how evaluation works and `docs/roadmap.md` for
+what gets built next.
