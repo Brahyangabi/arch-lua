@@ -1,0 +1,75 @@
+# example: a CachyOS + niri workstation
+
+A complete profile for one machine, meant to be copied and edited rather than
+read as documentation.
+
+```
+flake-or-init.lua           default host + host map
+hosts/cachyos.lua           imports + this machine's overrides only
+modules/base.lua            the option surface + what every Arch box needs
+modules/packages.lua        the long tail, generated (see below)
+modules/users.lua           the human account, groups, shell
+modules/niri.lua            compositor packages + the ten KDL files
+modules/shell.lua           zsh, kitty, the CLI replacements
+modules/audio.lua           pipewire stack, effects, music
+modules/gaming.lua          steam, gamescope, wine, launchers
+modules/dev.lua             C/C++, rust, go, node, python, jvm, .NET, lua
+modules/media.lua           mpv, vlc, obs, krita, yt-dlp
+modules/web.lua             nginx/php/apache, off until web.enable = true
+modules/files/niri/*.lua    one template per KDL file
+```
+
+## Use it
+
+```sh
+cp -r examples/cachyos-niri ~/cfg
+cd ~/cfg
+
+# 1. pull in what this machine actually has installed
+arch-lua import-packages            # writes modules/packages.lua from pacman
+
+# 2. see the diff, then rehearse it
+arch-lua plan --diff
+arch-lua apply --root-dir /tmp/rehearse --yes
+cat /tmp/rehearse/home/$(whoami)/.config/niri/keybinds.kdl
+
+# 3. for real
+sudo arch-lua apply
+```
+
+`arch-lua` is not installed system-wide; call it through the repo
+(`~/arch-lua/bin/arch-lua`), symlink it into `~/.local/bin`, or run the commands
+from inside a profile directory that has its own copy.
+
+## What to edit first
+
+| you want to change | edit |
+|---|---|
+| packages you own | `modules/packages.lua` (delete lines) or the feature module |
+| terminal, browser, gaps, keyboard layout | `niri.*` in `hosts/cachyos.lua` |
+| a keybind | `modules/files/niri/keybinds.lua` |
+| monitors | `modules/files/niri/display.kdl` — templates render `.kdl` files, so the *source* is `display.lua` |
+| username | `USER`/`HOME` at the top of `modules/niri.lua` and `users.primary` |
+| turn off a whole feature | `gaming.enable = false` in the host |
+
+## The niri config
+
+niri reads `~/.config/niri/config.kdl`, which includes the nine other files.
+Every one of them is generated from the options in `modules/base.lua`, so:
+
+- the terminal in the keybind and the terminal package come from `niri.terminal`
+- the keyboard layout appears in `config.kdl` *and* `input.kdl` from one option
+- turning `niri.enable = false` removes all ten files and their packages
+
+Files under `~/.config` are written as root by `apply`, so `owner`/`group` are
+set to the user; that is why the templates set them explicitly.
+
+## Package names
+
+The lists are a starting point, not a mirror of the Arch repos: a package that
+has been renamed or dropped will make `pacman -S` fail loudly, and the rest of
+that one action will not run. `arch-lua import-packages` gives you the truth for
+*your* machine — run it, then delete the lines you do not want to own.
+
+`prune` stays `false`, so a package you leave out is never uninstalled; it just
+stops being declared.

@@ -91,6 +91,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `apply` | converge the machine: packages, files, users, units; records a generation |
 | `generations [--json]` | list what each apply did |
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
+| `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
 | `eval` | print the fully resolved config as JSON |
 | `eval --defs` | also show which module defined which option, and at what priority |
 | `check` | evaluate and report assertions / warnings |
@@ -161,6 +162,25 @@ arch-lua plan /srv/cfg#web # absolute path
 the role of `nix flake show` / `nix flake lock`. What can honestly be pinned is
 the input *specification* — see `docs/flake.md` for why the lock says `digest`
 and not `narHash`.
+
+## A real profile to start from
+
+`examples/cachyos-niri/` is a complete profile for one workstation — CachyOS,
+niri, zsh, pipewire, steam, the dev toolchains — split into eleven modules and
+ten generated KDL config files. Copy it, run `arch-lua import-packages` to pull
+in the packages your machine actually has, then edit.
+
+```
+examples/cachyos-niri/
+  hosts/cachyos.lua          imports + overrides only
+  modules/base.lua           options + what every Arch box needs
+  modules/niri.lua           compositor, helper daemons, the ten KDL files
+  modules/files/niri/*.lua   one template per KDL file
+  modules/{shell,audio,gaming,dev,media,web,users,packages}.lua
+```
+
+It is also a test: `tests/test_examples.lua` evaluates it, renders every file
+and checks that disabling a feature removes its packages.
 
 ## The DSL
 

@@ -14,8 +14,26 @@
 
 local U = require("lib.util")
 local Json = require("lib.json")
+local Types = require("lib.types")
 
 local M = {}
+
+--- Environment for a template loaded with lib.load(). Same vocabulary as a
+-- module (lib, types), minus `config`: reading an option while a file is
+-- loading is the same mistake as inside a module, with the same fix --
+-- wrap it in function(cfg).
+function M.templateEnv(lib)
+  local denied = setmetatable({}, {
+    __index = function(_, k)
+      error(string.format(
+        "arch-lua: cannot read `config.%s` while a template is loading.\n"
+        .. "  Return function(cfg) ... end instead; it is called with the resolved config.",
+        tostring(k)), 2)
+    end,
+    __newindex = function(_, k) error("arch-lua: templates cannot assign config", 2) end,
+  })
+  return setmetatable({ lib = lib, types = Types, config = denied }, { __index = _G })
+end
 
 -- Reserved key marking a wrapper table. Option values must not use it.
 M.WRAPPER = "__archlua"
@@ -256,7 +274,10 @@ function M.new(root)
     end
     local base = callerPath:match("^(.*)/[^/]*$") or "."
     local target = relPath:sub(1, 1) == "/" and relPath or (base .. "/" .. relPath)
-    local chunk, err = loadfile(target, "t")
+    -- Templates get the same vocabulary as modules: lib and types, but no
+    -- `config` -- reading an option while loading a file is the same mistake
+    -- it is inside a module, and it has the same fix: use function(cfg).
+    local chunk, err = loadfile(target, "t", M.templateEnv(lib))
     if not chunk then
       error("lib.load: cannot load " .. target .. ": " .. tostring(err), 2)
     end

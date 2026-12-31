@@ -23,7 +23,7 @@ local VERSION = require("lib.version")
 local M = {}
 
 local VALUE_FLAGS = {
-  host = true, repo = true, entry = true, out = true,
+  host = true, repo = true, entry = true, out = true, path = true,
   ["root-dir"] = true,
 }
 
@@ -37,6 +37,7 @@ commands:
   apply               converge the system to the profile, recording a generation
   generations         list applied generations
   machine             what /etc/arch-lua says this machine is running
+  import-packages     write modules/packages.lua from what is installed here
   init [DIR]          create a working profile in DIR (default: .)
   eval                print the fully resolved config as JSON
   check               evaluate and report assertions/warnings
@@ -66,6 +67,8 @@ apply options:
   --yes               do not ask for confirmation
   --no-remove         ignore archLua.prune for this run
   --no-upgrade        never run `pacman -Syu` before installing
+  --path FILE        import-packages: where to write (default modules/packages.lua)
+  --force            overwrite an existing file
   --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
   --verbose           print every command that runs
 
@@ -409,6 +412,37 @@ commands.apply = function(flags, scriptDir, positional)
     end
   end
   return report.complete and 0 or 1
+end
+
+commands["import-packages"] = function(flags, scriptDir, positional)
+  local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
+  local native, foreign, why = Scaffold.readInstalled()
+  if not native then error("arch-lua: " .. tostring(why), 0) end
+
+  if flags.json then
+    writeOut(Json.encode({ packages = native, aurPackages = foreign }, { indent = 2 }), flags)
+    return 0
+  end
+
+  local text = Scaffold.renderPackages({ native = native, foreign = foreign })
+  if flags["dry-run"] then
+    io.write(text)
+    return 0
+  end
+
+  local rel = flags.path or "modules/packages.lua"
+  local path = U.absPath(result.root, rel)
+  if fileExists(path) and not flags.force then
+    error(string.format("arch-lua: %s already exists (pass --force to overwrite)", rel), 0)
+  end
+  local dir = path:match("^(.*)/[^/]*$")
+  if dir then os.execute("mkdir -p " .. U.shellQuote(dir)) end
+  local f, err = io.open(path, "w")
+  if not f then error("arch-lua: cannot write " .. path .. ": " .. tostring(err), 0) end
+  f:write(text)
+  f:close()
+  io.write(string.format("wrote %s: %d package(s), %d AUR\n", rel, #native, #foreign))
+  return 0
 end
 
 commands.machine = function(flags, scriptDir, positional)
