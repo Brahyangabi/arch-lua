@@ -75,7 +75,7 @@ end
 function Helpers.fakeTools(root)
   local toolsDir = root .. "/.tools"
   mkdirp(toolsDir)
-  local names = { "pacman", "systemctl", "groupadd", "useradd", "usermod" }
+  local names = { "pacman", "pacman-key", "systemctl", "groupadd", "useradd", "usermod" }
   for _, name in ipairs(names) do
     local src = assert(io.open(H.TESTS .. "/fixtures/fakebin/" .. name, "r"))
     local content = src:read("a")
@@ -88,7 +88,8 @@ function Helpers.fakeTools(root)
 
   local stateDir = root .. "/.state"
   mkdirp(stateDir)
-  for _, f in ipairs({ "explicit", "foreign", "versions", "enabled", "log", "deps" }) do
+  for _, f in ipairs({ "explicit", "foreign", "versions", "enabled", "log", "deps",
+                       "keys", "signed" }) do
     local fh = assert(io.open(stateDir .. "/" .. f, "a"))
     fh:close()
   end

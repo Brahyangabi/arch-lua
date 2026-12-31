@@ -1,0 +1,46 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "pacman-key $*" >> "$STATE/log"
+mkdir -p "$STATE"
+touch "$STATE/keys" "$STATE/signed"
+
+# a missing keyserver is a normal failure; the test turns it on with a file
+if [ -f "$STATE/keyserver_down" ]; then
+  for a in "$@"; do
+    case "$a" in --recv-key) echo "gpg: keyserver receive failed: no route to host" >&2; exit 1 ;; esac
+  done
+fi
+
+mode=""
+skip=0
+ids=""
+for a in "$@"; do
+  if [ "$skip" = "1" ]; then skip=0; continue; fi
+  case "$a" in
+    --list-keys) mode=list ;;
+    --recv-key)  mode=recv ;;
+    --lsign-key) mode=sign ;;
+    --keyserver|--gpgdir|--keyserver-options) skip=1 ;;
+    -*) ;;
+    *) ids="$ids $a" ;;
+  esac
+done
+
+case "$mode" in
+  list)
+    for id in $ids; do
+      grep -qx "$id" "$STATE/keys" || exit 1
+    done
+    exit 0 ;;
+  recv)
+    for id in $ids; do
+      grep -qx "$id" "$STATE/keys" || printf '%s\n' "$id" >> "$STATE/keys"
+    done
+    exit 0 ;;
+  sign)
+    for id in $ids; do
+      grep -qx "$id" "$STATE/signed" || printf '%s\n' "$id" >> "$STATE/signed"
+    done
+    exit 0 ;;
+esac
+exit 1

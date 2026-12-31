@@ -94,9 +94,26 @@ Two things deliberately not declared here: things you build yourself from a
 directory in your home (a launcher, a script — that is not a package), and AUR
 entries you have not verified exist under those exact names.
 
-One assumption to keep in mind: this machine keeps **chaotic-aur** enabled, so
-`noctalia` is listed in `archLua.packages` in `modules/niri.lua` and arrives
-through pacman like any other package. On a box without that repo the same
-build has to come from the AUR, and the declaration would move to
-`aurPackages` — `check` cannot tell the difference, because it never asks a
-repo what it has.
+`noctalia` is a **chaotic-aur** build, and `modules/repos.lua` declares that
+repo, so it is a pacman package rather than a hidden prerequisite:
+
+```lua
+archLua.repos = {
+  ["chaotic-aur"] = {
+    servers = { "https://cdn-mirror.chaotic.cx/$repo/$arch" },
+    sigLevel = "Required DatabaseOptional",
+    fingerprints = { "EF925EA60F33D0CB85C44AD13056513887B78AEB", ... },
+    keyserver = "hkps://keyserver.ubuntu.com",
+  },
+};
+```
+
+`apply` imports and signs the master keys, writes the stanza as a marked block
+in `/etc/pacman.conf`, and only then lets `pacman -Syu` read the new database.
+On this machine the repo is already configured by hand, so the block is not
+added — an existing `[chaotic-aur]` section is detected and left alone. Drop
+the module and `noctalia` has to move to `aurPackages`.
+
+What this buys is *self-description*, not reproducibility: the same profile
+applied next month installs different builds, because chaotic-aur is a rolling
+binary mirror. Pinning would take `archLua.inputs` and the Arch Linux Archive.

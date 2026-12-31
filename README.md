@@ -88,7 +88,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 |---|---|
 | `init [DIR]` | generate a working profile (dry run elsewhere; writes only in DIR) |
 | `plan` | render the desired-state manifest and the changes it implies (never touches anything) |
-| `apply` | converge the machine: packages, files, users, units; records a generation |
+| `apply` | converge the machine: repositories, packages, files, users, units; records a generation |
 | `generations [--json]` | list what each apply did |
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
 | `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
@@ -126,6 +126,10 @@ arch-lua apply --root-dir /mnt/x   # rehearse into a directory, no root needed
 - **Back up before overwrite.** Every `/etc` file is copied to
   `/var/lib/arch-lua/backups/<generation><path>` before it is replaced or
   removed, so the previous content is always on disk.
+- **A repository you declare is converged, not assumed.** `archLua.repos` adds
+  the stanza as a marked block in `/etc/pacman.conf`, imports and signs the
+  keys, and only writes the stanza once the key is trusted — an untrusted repo
+  in that file breaks every later `pacman -Syu`, not just ours.
 - **Additive by default.** Packages are installed, never removed, unless
   `archLua.prune = true` or `--prune`; `--no-remove` wins over both for one run,
   and `archLua.keepPackages` is never touched.
@@ -294,9 +298,9 @@ modules/files/        templates, loaded with lib.load()
 lib/                  the engine (options, types, merge, eval, plan, json, sha256,
                       scaffold, flakeref, lock, tools, reconcile, apply,
                       generations)
-lib/backends/         pacman, files, users, systemd — one file per domain
+lib/backends/         repos, pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 171 checks, no framework
+tests/                plain-Lua tests: 204 checks, no framework
 tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 

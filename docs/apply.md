@@ -49,6 +49,9 @@ numbers are deliberate:
 
 | priority | backend | action | why here |
 |---|---|---|---|
+| 5 | repos | `conf` / `keys` / `unconf` | a repo has to exist before anything from it is installed |
+| 6 | repos | `keys` (`pacman-key --recv-key`, `--lsign-key`) | the key is what makes the stanza safe |
+| 7 | repos | `conf` (marked block in `/etc/pacman.conf`) | after the key, before the sync that reads the new database |
 | 10 | pacman | `sync` (`pacman -Syu`) | a partial-upgrade install is the classic Arch breakage; upgrade first or not at all |
 | 15 | pacman | `asexplicit` (`-D --asexplicit`) | promote what is already on disk as a dependency |
 | 20 | pacman | `install` (`-S --needed --noconfirm`) | before files that may need the packages |
@@ -85,6 +88,41 @@ is missing the backend warns, plans the file/user/unit work anyway, and says so
 on stderr. Removal requires `archLua.prune = true`, minus `keepPackages`, minus
 `--no-remove`.
 
+**repos** (`lib/backends/repos.lua`). A declared repository is three things: a
+stanza in `/etc/pacman.conf`, the keys that sign it, and a database pacman can
+read. The backend writes the stanza as a *marked block*
+
+```
+# arch-lua: begin chaotic-aur (managed by arch-lua; edits here are overwritten)
+[chaotic-aur]
+SigLevel = Required DatabaseOptional
+Server = https://cdn-mirror.chaotic.cx/$repo/$arch
+# arch-lua: end chaotic-aur
+```
+
+and never rewrites the rest of the file: `IgnorePkg`, `ParallelDownloads` and
+your own repos are choices this profile knows nothing about. A repo whose
+section is already in the file — written by you, by an installer, by a distro —
+is detected and left alone, byte for byte. `prune` removes only the block
+arch-lua itself wrote.
+
+The key gate is the point of the backend. If `pacman-key --list-keys <fp>`
+fails, the plan includes `keys` (`--recv-key` then `--lsign-key`) and the
+`conf` action is **blocked** until that succeeds: a repo in `pacman.conf` whose
+key is not trusted turns every later `pacman -Syu` into a signature error,
+including the ones arch-lua did not run. A failure to reach the keyserver is
+therefore a reported failure, not a half-configured system. Under `--root-dir`
+the keyring of the target is inspected (`--gpgdir <root>/etc/pacman.d/gnupg`);
+a target without one gets a note and no stanza — not knowing whether a key is
+trusted is not the same as knowing it is, and a rehearsal that fails every time
+teaches nobody anything.
+
+One consequence worth knowing: importing a key and writing its stanza happen in
+different runs. The first `apply` signs the key and refuses the stanza; the
+second finds the key trusted and writes it. That is the cost of never leaving an
+untrusted repo in `/etc/pacman.conf`, where it would break `pacman -Syu` for
+every action on the machine, including the ones arch-lua did not run.
+
 **files** (`lib/backends/files.lua`). Files are rendered text, hashed with
 SHA-256. Missing → `write`. Different → `write`, after copying the old content
 to `backups/<generation><path>`. Mode and owner are separate actions on the
@@ -106,6 +144,29 @@ failing.
 when the context is not the real root (enabling a unit of a directory-mounted
 system). User units are planned and reported; they are enabled with
 `systemctl --user` only when the context is the live root.
+
+## Declaring a repository
+
+```lua
+archLua.repos = {
+  ["chaotic-aur"] = {
+    servers = { "https://cdn-mirror.chaotic.cx/$repo/$arch" },
+    sigLevel = "Required DatabaseOptional",
+    fingerprints = { "EF925EA60F33D0CB85C44AD13056513887B78AEB" },
+    keyserver = "hkps://keyserver.ubuntu.com",
+  },
+};
+```
+
+`include = "/etc/pacman.d/chaotic-mirrorlist"` is the other way to name the
+mirrors, for a machine that already maintains a mirrorlist file. `servers`
+entries must contain `$repo`, because a URL that does not is a directory pacman
+will look in and find nothing. `fingerprints` without a
+`keyserver` is an evaluation error rather than a silent "trust nothing":
+fetching the key is the step that makes the rest safe. `archLua.repos` and a
+managed `files["/etc/pacman.conf"]` are mutually exclusive — one writes a block
+into that file, the other replaces it, and two owners of one file is how a
+config gets corrupted.
 
 ## The transaction
 
@@ -209,6 +270,11 @@ rather than a coincidence.
   manifest per generation — but replaying it is milestone 3.
 - **First-run package ordering is not transactional**: `-Syu` then `-S` is the
   correct order for Arch, not a guarantee that a mirror will not vanish.
+- **A repository is a pointer, not a pin.** `archLua.repos` converges the
+  stanza, the key and the database, so a package from chaotic-aur stops being a
+  hidden precondition — but the repo is a rolling binary mirror. Two machines
+  applying the same profile a week apart get different builds. Pinning versions
+  needs the Arch Linux Archive (`archLua.inputs`), not a repo declaration.
 - **`/etc` is only touched for paths you declare.** Files that Arch packages
   own are left alone; `apply` never rewrites a `pacman`-managed config behind
   the package database's back.

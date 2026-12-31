@@ -62,6 +62,117 @@ local function buildPackages(archLua)
   }
 end
 
+local REPO_KEYS = {
+  servers = true, include = true, sigLevel = true,
+  fingerprints = true, keyserver = true, origin = true,
+}
+
+--- Extra pacman repositories, as an attribute set of name -> spec.
+--
+-- Two shapes are accepted for the sources, and at least one is required:
+--   servers = { "https://cdn.example/$repo/$arch" }   written as Server lines
+--   include = "/etc/pacman.d/chaotic-mirrorlist"       written as an Include line
+--
+-- `fingerprints` is what makes an added repo safe: without a trusted key the
+-- backend refuses to write the stanza, because an untrusted repo in
+-- /etc/pacman.conf breaks every later `pacman -Syu`, not only ours.
+local function buildRepos(repos)
+  if repos == nil then return Json.array() end
+  -- `{}` is ambiguous in Lua: an empty table is both "no repos" and "an empty
+  -- list", and only the merged default ever looks like that
+  if type(repos) ~= "table" or (next(repos) ~= nil and U.isArray(repos)) then
+    fail("archLua.repos must be an attribute set of repo name -> spec")
+  end
+  local out = Json.array()
+  for _, name in ipairs(U.sortedKeys(repos)) do
+    local spec = repos[name]
+    if type(name) ~= "string" or not name:match("^[%w@_+.-]+$") or name == "options" then
+      fail("archLua.repos: %q is not a usable repo name", tostring(name))
+    end
+    if type(spec) ~= "table" or U.isArray(spec) then
+      fail("archLua.repos.%q must be a table (see modules/repos.lua)", name)
+    end
+    for key in pairs(spec) do
+      if not REPO_KEYS[key] then
+        fail("archLua.repos.%q: unknown key '%s' (allowed: %s)", name, tostring(key),
+          "servers, include, sigLevel, fingerprints, keyserver, origin")
+      end
+    end
+
+    if spec.origin ~= nil and type(spec.origin) ~= "string" then
+      fail("archLua.repos.%q.origin must be a string (where it is declared)", name)
+    end
+
+    local entry = { name = name, origin = spec.origin }
+
+    if spec.servers ~= nil then
+      if not U.isArray(spec.servers) or #spec.servers == 0 then
+        fail("archLua.repos.%q.servers must be a non-empty list of URLs", name)
+      end
+      entry.servers = Json.array()
+      for i, url in ipairs(spec.servers) do
+        if type(url) ~= "string" or not url:match("^https?://%S+$") then
+          fail("archLua.repos.%q.servers[%d] must be an http(s) URL, got %s",
+            name, i, tostring(url))
+        end
+        if not url:find("$repo", 1, true) then
+          fail("archLua.repos.%q.servers[%d] does not contain $repo; " ..
+            "pacman would look for the packages in the wrong directory", name, i)
+        end
+        entry.servers[#entry.servers + 1] = url
+      end
+    end
+
+    if spec.include ~= nil then
+      if type(spec.include) ~= "string" or spec.include:sub(1, 1) ~= "/" then
+        fail("archLua.repos.%q.include must be an absolute path", name)
+      end
+      entry.include = spec.include
+    end
+    if entry.servers == nil and entry.include == nil then
+      fail("archLua.repos.%q needs `servers` or `include`", name)
+    end
+
+    if spec.sigLevel ~= nil then
+      if type(spec.sigLevel) ~= "string" or spec.sigLevel == "" then
+        fail("archLua.repos.%q.sigLevel must be a non-empty string", name)
+      end
+      entry.sigLevel = spec.sigLevel
+    end
+
+    if spec.fingerprints ~= nil then
+      if not U.isArray(spec.fingerprints) or #spec.fingerprints == 0 then
+        fail("archLua.repos.%q.fingerprints must be a non-empty list", name)
+      end
+      entry.fingerprints = Json.array()
+      for i, fp in ipairs(spec.fingerprints) do
+        if type(fp) ~= "string" or not fp:match("^%x+$") or (#fp ~= 16 and #fp ~= 40) then
+          fail("archLua.repos.%q.fingerprints[%d] must be a 16 or 40 character hex key id",
+            name, i)
+        end
+        entry.fingerprints[#entry.fingerprints + 1] = fp:upper()
+      end
+      if spec.keyserver == nil then
+        fail("archLua.repos.%q.fingerprints needs `keyserver`: " ..
+          "there is no universal default, and a key that is not fetched is a repo " ..
+          "that cannot be trusted", name)
+      end
+    end
+    if spec.keyserver ~= nil then
+      if type(spec.keyserver) ~= "string" or spec.keyserver == "" then
+        fail("archLua.repos.%q.keyserver must be a non-empty string", name)
+      end
+      if entry.fingerprints == nil then
+        fail("archLua.repos.%q.keyserver has no effect without `fingerprints`", name)
+      end
+      entry.keyserver = spec.keyserver
+    end
+
+    out[#out + 1] = entry
+  end
+  return out
+end
+
 local function buildFile(path, spec, origin)
   if type(path) ~= "string" or path:sub(1, 1) ~= "/" then
     fail("files: key %q must be an absolute path", tostring(path))
@@ -180,8 +291,15 @@ function M.build(config, opts)
     return value
   end
 
+  local repos = buildRepos(archLua.repos)
+  if #repos > 0 and config.files and config.files["/etc/pacman.conf"] ~= nil then
+    fail("archLua.repos and files[\"/etc/pacman.conf\"] both claim /etc/pacman.conf.\n"..
+      "  repos writes a marked block into that file and leaves the rest of it alone;\n"..
+      "  a managed copy of the whole file would fight it. Keep one of the two.")
+  end
+
   local manifest = {
-    schema = 1,
+    schema = 2,
     host = archLua.hostName,
     settings = {
       stateDir = setting(archLua.stateDir, "/var/lib/arch-lua", "stateDir"),
@@ -190,6 +308,7 @@ function M.build(config, opts)
       keep = archLua.keepPackages or {},
     },
     packages = buildPackages(archLua),
+    repos = repos,
     files = buildFiles(config.files, "config.files"),
     users = {
       users = users.users or {},
@@ -254,6 +373,18 @@ function M.render(result, opts)
   line("  %-11s %s", "prune", pruneText)
 
   line("")
+  if #m.repos == 0 then
+    line("  %-11s (none)", "repos")
+  else
+    line("  %-11s %d declared", "repos", #m.repos)
+    for _, repo in ipairs(m.repos) do
+      local where = repo.include or (repo.servers[1] or "")
+      local trusted = repo.fingerprints and ("key " .. repo.fingerprints[1]) or "no key declared"
+      line("    %-24s %s  (%s)", repo.name, where, trusted)
+    end
+  end
+
+  line("")
   if #m.files == 0 then
     line("  %-11s (none)", "files")
   else
@@ -290,8 +421,13 @@ function M.render(result, opts)
       line("  %-11s none -- the system already matches this profile", "changes")
     else
       line("  %-11s %d pending", "changes", #actions)
+      local Reconcile = require("lib.reconcile")
       for _, action in ipairs(actions) do
-        line("    + %s", require("lib.reconcile").describe(action))
+        local text = Reconcile.describe(action)
+        if action.blocked then
+          text = text .. "  (blocked: " .. tostring(action.reason) .. ")"
+        end
+        line("    + %s", text)
       end
     end
   end

@@ -206,6 +206,11 @@ return {
         default = 10,
         description = "How many generations to keep before garbage collecting.",
       },
+      repos = {
+        type = types.attrs,
+        default = {},
+        description = "Extra pacman repos (name -> servers/include/fingerprints), converged before packages.",
+      },
     },
 
     files = {

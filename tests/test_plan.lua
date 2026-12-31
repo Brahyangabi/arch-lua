@@ -36,7 +36,7 @@ H.describe("plan/manifest", function()
       },
     ]]))
     local m = built.manifest
-    H.eq(m.schema, 1)
+    H.eq(m.schema, 2)
     H.eq(m.host, "desktop")
     H.eq(m.packages.explicit, { "git" })
     H.eq(#m.files, 1)

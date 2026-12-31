@@ -69,9 +69,10 @@ return {
         "cliphist", "brightnessctl", "playerctl", "gammastep", "swayidle",
         "hyprlock", "wlr-randr", "ydotool", "wmctrl", "qt5-wayland", "qt6-wayland",
         "xdg-desktop-portal", "polkit-gnome", "gnome-keyring", "libsecret",
-        -- noctalia is a CachyOS/chaotic-aur build, and this machine keeps that
-        -- repo enabled, so it arrives through pacman like the rest. Without
-        -- chaotic-aur it belongs in aurPackages below instead.
+        -- noctalia is a chaotic-aur build, so it is a pacman package only
+        -- because modules/repos.lua declares that repo and apply converges it
+        -- before anything is installed. Drop the repo and this line has to
+        -- move to aurPackages below.
         "noctalia",
       }),
 

@@ -10,9 +10,10 @@ local Tools = require("lib.tools")
 
 local M = {}
 
-M.ORDER = { "pacman", "users", "files", "systemd" }
+M.ORDER = { "repos", "pacman", "users", "files", "systemd" }
 
 local backends = {
+  repos = require("lib.backends.repos"),
   pacman = require("lib.backends.pacman"),
   users = require("lib.backends.users"),
   files = require("lib.backends.files"),
@@ -62,7 +63,19 @@ end
 --- One line per action, for the human-readable plan.
 function M.describe(action)
   local op = action.op
-  if action.backend == "pacman" then
+  if action.backend == "repos" then
+    if op == "conf" then
+      return string.format("add [%s] to /etc/pacman.conf", action.repo.name)
+    end
+    if op == "keys" then
+      return string.format("import and trust %d key(s) for %s: %s",
+        #action.fingerprints, action.repo.name, table.concat(action.fingerprints, ", "))
+    end
+    if op == "unconf" then
+      return string.format("remove [%s] from /etc/pacman.conf (no longer declared)",
+        action.repo.name)
+    end
+  elseif action.backend == "pacman" then
     if op == "sync" then return "upgrade system (pacman -Syu)" end
     if op == "asexplicit" then
       return string.format("mark %d package(s) explicitly installed: %s",

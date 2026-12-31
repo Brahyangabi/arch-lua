@@ -33,8 +33,8 @@ lib/eval.lua (resolver)    resolve one option at a time, on demand:
 resolved config            a plain table
         |
         v
-lib/plan.lua               render the desired-state manifest (packages, files with
-                           sha256, users, groups, units) + manifest hash
+lib/plan.lua               render the desired-state manifest (repos, packages,
+                           files with sha256, users, groups, units) + manifest hash
 ```
 
 ## Why a resolver instead of two passes
@@ -110,7 +110,7 @@ machine ──┘                                              │
                               actions sorted by priority ─▶ execute ─▶ generation
 ```
 
-Each backend owns one domain (`pacman`, `files`, `users`, `systemd`) and nothing
+Each backend owns one domain (`repos`, `pacman`, `files`, `users`, `systemd`) and nothing
 else; the only thing they share is `lib/tools.lua`, which is where the root
 directory, the tool path, the dry-run flag and the warning list live. `plan` and
 `apply` call the same `detect` and `plan`; `apply` is the one that also calls
