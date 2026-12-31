@@ -17,6 +17,7 @@ local Tools = require("lib.tools")
 local Apply = require("lib.apply")
 local Reconcile = require("lib.reconcile")
 local Generations = require("lib.generations")
+local Rollback = require("lib.rollback")
 local Machine = require("lib.machine")
 local VERSION = require("lib.version")
 
@@ -36,6 +37,7 @@ commands:
   plan                show what would change (read-only; the default)
   apply               converge the system to the profile, recording a generation
   generations         list applied generations
+  rollback [N]        undo the newest generation (or everything newer than N)
   machine             what /etc/arch-lua says this machine is running
   import-packages     write modules/packages.lua from what is installed here
   init [DIR]          create a working profile in DIR (default: .)
@@ -72,6 +74,13 @@ apply options:
   --force            overwrite an existing file
   --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
   --verbose           print every command that runs
+
+rollback options:
+  --packages          also restore the package versions the target recorded,
+                      from /var/cache/pacman/pkg (off by default: an apply's
+                      `pacman -Syu` can move hundreds of them)
+  --yes               do not ask for confirmation
+  --dry-run           show what would be put back, change nothing
 
 init options:
   --from-system       seed packages from the running machine (pacman -Qqen)
@@ -568,6 +577,132 @@ commands.generations = function(flags, scriptDir, positional)
   end
   writeOut(table.concat(lines, "\n"), flags)
   return 0
+end
+
+--- The state directory for a command that must work when the profile does not
+-- evaluate: rolling back a broken config is exactly when you need it.
+local function rollbackStateDir(flags, scriptDir)
+  local okEval, result = pcall(evaluate, flags, scriptDir, nil)
+  if okEval then
+    return (result.config.archLua.stateDir or Rollback.DEFAULT_STATE_DIR),
+      (result.config.archLua.runDir or Rollback.DEFAULT_RUN_DIR), result.root
+  end
+  local reason = tostring(result):gsub("^arch%-lua:%s*", "")
+  io.stderr:write("note: the profile did not evaluate (" .. reason .. ")\n")
+  io.stderr:write("note: using " .. Rollback.DEFAULT_STATE_DIR .. "; rollback needs the generations, not the repo\n")
+  return Rollback.DEFAULT_STATE_DIR, Rollback.DEFAULT_RUN_DIR, nil
+end
+
+local function generationList(numbers)
+  local out = {}
+  for _, n in ipairs(numbers) do out[#out + 1] = string.format("%04d", n) end
+  return table.concat(out, ", ")
+end
+
+commands.rollback = function(flags, scriptDir, positional)
+  local stateDir, runDir, repoRoot = rollbackStateDir(flags, scriptDir)
+  local ctx = buildContext(flags)
+  ctx.repoRoot = repoRoot
+
+  local selection, selectionErr = Rollback.select(ctx, stateDir, positional[2])
+  if not selection then error("arch-lua: " .. tostring(selectionErr), 0) end
+
+  local plan, planErr = Rollback.plan(ctx, stateDir, selection,
+    { packages = flags.packages })
+  if not plan then error("arch-lua: " .. tostring(planErr), 0) end
+
+  local note
+  if flags["dry-run"] then
+    note = "(dry run: nothing was restored, removed or downgraded)"
+  else
+    note = "(nothing restored yet: the list below is what will run)"
+  end
+
+  if flags.json then
+    local restore, remove = {}, {}
+    for _, r in ipairs(plan.restore) do
+      restore[#restore + 1] = { path = r.path, from = r.from, bytes = r.bytes }
+    end
+    for _, r in ipairs(plan.remove) do
+      remove[#remove + 1] = { path = r.path, createdBy = r.from }
+    end
+    writeOut(Json.encode({
+      target = plan.target,
+      reverted = Json.array(plan.reverted),
+      restore = Json.array(restore),
+      remove = Json.array(remove),
+      downgrade = Json.array(plan.downgrade),
+      reinstall = Json.array(plan.reinstall),
+      cannotGoBack = Json.array(plan.cannotGoBack),
+      missingBackups = Json.array(plan.missing),
+      changedPackages = Json.array(plan.changed),
+      addedPackages = Json.array(plan.added),
+      dryRun = flags["dry-run"] and true or false,
+    }, { indent = 2 }), flags)
+  else
+    writeOut(Rollback.render(plan, { note = note }), flags)
+  end
+
+  -- Things that cannot be put back are stated, not hidden; the exit code says
+  -- the rollback was not whole.
+  local incomplete = #plan.missing > 0 or #plan.cannotGoBack > 0
+
+  if flags["dry-run"] then return incomplete and 1 or 0 end
+
+  if Rollback.empty(plan) then
+    -- everything the generation changed is already gone or unrestorable; the
+    -- notes above said which. Do not write a generation that says nothing.
+    if not incomplete then
+      writeOut("nothing to roll back: this generation recorded no file changes", flags)
+    end
+    return incomplete and 1 or 0
+  end
+
+  if Tools.isRealRoot(ctx) and not Tools.canChown(ctx) then
+    error("arch-lua: rollback needs root\n" ..
+      "  try: sudo arch-lua rollback   (or --root-dir DIR to rehearse elsewhere)", 0)
+  end
+
+  if not flags.yes then
+    local target = Tools.isRealRoot(ctx) and "/" or ctx.rootDir
+    if not confirm(string.format("\nroll back to %s on %s? [y/N] ",
+        plan.target > 0 and string.format("generation %04d", plan.target) or "before the first generation",
+        target)) then
+      io.stderr:write("aborted: nothing was changed\n")
+      return 1
+    end
+  end
+
+  local locked, lockErr = Apply.acquireLock(ctx, runDir)
+  if not locked then error("arch-lua: " .. tostring(lockErr), 0) end
+  local okRun, report = pcall(Rollback.execute, ctx, plan, {
+    stateDir = stateDir, runDir = runDir,
+  })
+  Apply.releaseLock(ctx, runDir)
+  printContextNotes(ctx)
+  if not okRun then error(report, 0) end
+
+  if flags.json then
+    writeOut(Json.encode({
+      generation = report.generation, complete = report.complete,
+      target = plan.target, reverted = plan.reverted,
+      applied = #report.applied, failed = #report.failed,
+      cannotGoBack = plan.cannotGoBack,
+    }, { indent = 2 }), flags)
+  else
+    io.write("\n")
+    for _, r in ipairs(report.applied) do
+      io.write(string.format("  ok      %s\n", tostring(r.message)))
+    end
+    for _, f in ipairs(report.failed) do
+      io.write(string.format("  FAILED  %s\n", tostring(f.message)))
+    end
+    io.write(string.format("\ngeneration %04d written (rollback of %s)\n",
+      report.generation, generationList(plan.reverted)))
+    io.write("  roll it back the same way to undo this\n")
+  end
+
+  return (report.complete and not incomplete) and 0 or 1
 end
 
 commands.init = function(flags, scriptDir, positional)

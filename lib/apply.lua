@@ -88,13 +88,26 @@ function M.planFor(ctx, manifest, opts)
 end
 
 local function actionRecord(action, ok, message)
-  return {
+  local record = {
     backend = action.backend,
     op = action.op,
     description = Reconcile.describe(action),
     ok = ok,
     message = message,
   }
+  -- Structured detail, so `rollback` can act on what happened instead of
+  -- re-reading the English sentence in `message`. Generations written before
+  -- this existed simply lack the fields, and rollback says so rather than
+  -- guessing.
+  if action.file then
+    record.path = action.file.path
+    record.created = (action.op == "write" and action.reason == "create") or false
+  end
+  if action.packages then record.packages = action.packages end
+  if action.unit then record.unit = action.unit end
+  if type(action.user) == "string" then record.user = action.user end
+  if type(action.group) == "string" then record.group = action.group end
+  return record
 end
 
 --- Execute a plan and record it as a generation.

@@ -67,6 +67,23 @@ case "$1" in
       printf '%s 1.0-1\n' "$a" >> "$STATE/versions"
     done
     exit 0 ;;
+  -U)
+    shift
+    # name-version-arch.pkg.tar.{zst,xz}: the version keeps its own dash
+    for a in "$@"; do
+      case "$a" in --*) continue ;; esac
+      base=$(basename "$a")
+      base=${base%.pkg.tar.*}
+      base=${base%-*}          # drop arch
+      rel=${base##*-}          # pkgrel
+      base=${base%-*}
+      ver=${base##*-}-$rel     # version is pkgver-pkgrel
+      name=${base%-*}
+      grep -v "^$name " "$STATE/versions" > "$STATE/tmp" || true
+      mv "$STATE/tmp" "$STATE/versions"
+      printf '%s %s\n' "$name" "$ver" >> "$STATE/versions"
+    done
+    exit 0 ;;
   -Rns)
     shift
     for a in "$@"; do

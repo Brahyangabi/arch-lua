@@ -10,8 +10,9 @@ Done so far:
   files, accounts and units; generations, backups, locking, `--root-dir`
   rehearsal and a test suite that runs it all against fake tools.
 
-Next is rollback, which is the first place the recorded generations pay off.
-Decisions below were made up front so later steps do not relitigate them.
+Next is the rest of milestone 3 — rollback shipped, `gc`, `diff` and atomic
+writes did not. Decisions below were made up front so later steps do not
+relitigate them.
 
 ## Decisions already taken
 
@@ -61,9 +62,10 @@ intact today only because writes happen after the backup).
 - ✅ `/var/lib/arch-lua/generations/NNNN.json`: the applied manifest, the action
   log, and package versions from `pacman -Q`.
 - ✅ `arch-lua generations`.
-- `arch-lua rollback [N]`: restore files from that generation's backups, reinstall
-  the recorded versions from `/var/cache/pacman/pkg` when still present, otherwise
-  say exactly which packages cannot go back (never silently half-roll-back).
+- ✅ `arch-lua rollback [N]`: restore files from that generation's backups,
+  reinstall the recorded versions from `/var/cache/pacman/pkg` when still present
+  (`--packages`), otherwise say exactly which packages cannot go back (never
+  silently half-roll-back). `docs/rollback.md` has the whole contract.
 - `arch-lua gc`: forget generations past a retention count, with their backups.
 - `diff`: desired manifest vs the last applied one, per file and per package.
 - `arch-lua apply --atomically`: write to `.arch-lua-tmp` and rename per file.

@@ -90,6 +90,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `plan` | render the desired-state manifest and the changes it implies (never touches anything) |
 | `apply` | converge the machine: repositories, packages, files, users, units; records a generation |
 | `generations [--json]` | list what each apply did |
+| `rollback [N]` | undo the newest generation (or everything newer than `N`): restore the files it replaced, with `--packages` the versions the cache still has |
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
 | `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
 | `eval` | print the fully resolved config as JSON |
@@ -142,7 +143,9 @@ arch-lua apply --root-dir /mnt/x   # rehearse into a directory, no root needed
 - **A generation is written either way** to
   `/var/lib/arch-lua/generations/NNNN.json`: the actions and their messages,
   which files were backed up, the package versions as `pacman -Q` reports them,
-  and the full manifest. `arch-lua generations` lists them.
+  and the full manifest. `arch-lua generations` lists them, and `arch-lua
+  rollback` uses them to put back what a generation replaced — see
+  `docs/rollback.md`.
 
 `apply --root-dir DIR` points the same code at a directory instead of `/`, which
 is how the test suite exercises it without root, and how you can rehearse a

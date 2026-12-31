@@ -199,6 +199,11 @@ config gets corrupted.
 3. executes every action, collecting `applied` and `failed` with messages,
 4. writes `generations/NNNN.json`.
 
+Each record carries the structured detail `rollback` acts on — the path and
+whether the file was created, the package list — not just the sentence in
+`message`. Generations written before that existed lack the fields, and rollback
+says so instead of guessing.
+
 An action failure does not abort the rest: the remaining actions are still
 independent, and the report plus the generation record are more useful with the
 full picture than with the first error. The generation is `complete: false` if
@@ -226,7 +231,7 @@ later run with no `--overwrite` sees them as installed rather than in the way.
 {
   "schema": 1, "generation": 4, "host": "desktop", "complete": true,
   "createdAt": "2026-12-31T10:22:31Z", "manifestHash": "b3d2…",
-  "actions": [ { "backend": "files", "op": "write", "description": "create /etc/sway/config", "ok": true, "message": "created /etc/sway/config" } ],
+  "actions": [ { "backend": "files", "op": "write", "description": "create /etc/sway/config", "path": "/etc/sway/config", "created": true, "ok": true, "message": "created /etc/sway/config" } ],
   "backups": [ "/etc/sway/config" ],
   "versions": { "sway": "1.10-1" },
   "manifest": { "…": "the full desired state, so rollback needs no git checkout" }
@@ -302,8 +307,10 @@ rather than a coincidence.
   file records what had been done, and re-running converges.
 - **AUR builds are unsandboxed** and use whatever helper is configured; the
   resolver can see them but cannot verify their contents.
-- **No rollback command yet.** The data is there — backups, versions, the
-  manifest per generation — but replaying it is milestone 3.
+- **Rollback restores files and, on request, package versions.** `arch-lua
+  rollback` puts back the pre-images a generation saved; it does not restore
+  accounts, units, or versions that the package cache no longer holds. See
+  `docs/rollback.md` for what it refuses to pretend.
 - **First-run package ordering is not transactional**: `-Syu` then `-S` is the
   correct order for Arch, not a guarantee that a mirror will not vanish.
 - **A repository is a pointer, not a pin.** `archLua.repos` converges the

@@ -9,6 +9,7 @@
 --   * AUR builds are flagged as unsandboxed, not hidden
 
 local Tools = require("lib.tools")
+local U = require("lib.util")
 
 local M = {}
 
@@ -330,6 +331,42 @@ function M.apply(ctx, action, opts)
     return true, "built " .. #action.packages .. " AUR package(s)"
   end
   return false, "unknown pacman action: " .. tostring(action.op)
+end
+
+--- The cache file for an exact version, if the machine still has it.
+-- `/var/cache/pacman/pkg` keeps what it downloaded, so a version that was
+-- installed before is usually still there -- and a version that was only ever
+-- in the mirrors is not. Returns nil when it cannot be found, which is the
+-- answer rollback needs to be able to say out loud.
+function M.cachedFile(ctx, name, version)
+  if not (tostring(name):match("^[%w@%._+%-]+$") and tostring(version):match("^[%w@%._+%,:%-]+$")) then
+    return nil
+  end
+  local dir = Tools.path(ctx, "/var/cache/pacman/pkg")
+  local head = U.shellQuote(dir .. "/" .. name .. "-" .. version .. "-")
+  local ok, out = Tools.query(ctx, "ls -1d " .. head .. "*.pkg.tar.* 2>/dev/null")
+  if not ok then return nil end
+  local first = out:match("^([^\n]+)")
+  if not first then return nil end
+  first = first:gsub("%s+$", "")
+  if first == "" then return nil end
+  return first
+end
+
+--- Reinstall exact versions from the cache (`pacman -U`). items is a list of
+-- { name = , version = , file = }. Callers decide what is restorable; this
+-- only runs the command.
+function M.downgrade(ctx, items)
+  local files = {}
+  for _, it in ipairs(items) do files[#files + 1] = it.file end
+  if #files == 0 then return true, "nothing to restore" end
+  local cmd = pacman(ctx, withPackages({ "-U", "--noconfirm" }, files))
+  if not cmd then
+    return false, string.format("no pacman database in %s", tostring(ctx.rootDir))
+  end
+  local ok, out = Tools.run(ctx, cmd)
+  if not ok then return false, "pacman -U failed: " .. (out or "") end
+  return true, string.format("restored %d package version(s) from the cache", #files)
 end
 
 --- Package versions, recorded into each generation so a rollback has something

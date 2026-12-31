@@ -117,6 +117,12 @@ directory, the tool path, the dry-run flag and the warning list live. `plan` and
 `execute`. That is why a plan can be trusted as a dry run — it is not a
 re-implementation of the apply path, it is the first two thirds of it.
 
+The same record is read back the other way: `lib/rollback.lua` turns a
+generation plus its `backups/` directory into a restore plan, and writes a
+generation of its own so the undo is undoable. It shares the lock, the root
+directory and the dry-run rule with `apply`, and touches nothing a generation
+did not record.
+
 Detection is separated from execution at the level of `Tools.query` (always
 runs) versus `Tools.run` (refuses under `--dry-run`), so a dry run still reads
 the machine and still prints the real diff. `docs/apply.md` covers priorities,
