@@ -30,21 +30,22 @@ return {
     niri = {
       enable = true;
       terminal = "kitty";
-      browser = "helium";
-      altBrowser = "zen-browser";
-      keyboard = "br";
-      gaps = 8;
+      browser = "zen-browser";       -- Mod+E; helium is a second browser
+      keyboard = "";                 -- xkb layout comes from localectl
+      gaps = 5;
+      noctalia = true;
+      blur = true;
+      scripts = "/home/brahyan/.scripts";
+      cursorTheme = "catppuccin-mocha-dark-cursors";
+      cursorSize = 18;
+      configSubdir = "cfg";
 
       output = "eDP-1";
       outputMode = "1920x1080@060.049";
       outputScale = 1.2;
 
-      -- ~/Wall has thousands of pictures: one random per session
-      wallpaperDir = "/home/brahyan/Wall";
-      randomWallpaper = true;
       extraConfig = lib.dedent([[
-        // machine specific: this box has two displays, the second rotated
-        // output "HDMI-A-1" { transform "90"; position x=1920 y=0; }
+        // machine specific extras go here
       ]]);
     };
 

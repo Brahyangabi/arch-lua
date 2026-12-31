@@ -119,11 +119,31 @@ H.describe("examples/cachyos-niri", function()
     end
     H.eq(kdl, 10, "nine includes plus config.kdl")
 
-    local keybinds = texts["/home/brahyan/.config/niri/keybinds.kdl"]
+    -- braces must balance: a template typo produces an unparsable .kdl
+    for path, text in pairs(texts) do
+      if path:match("%.kdl$") then
+        local opens = select(2, text:gsub("{", ""))
+        local closes = select(2, text:gsub("}", ""))
+        H.eq(opens, closes, path .. " has unbalanced braces")
+      end
+    end
+
+    local keybinds = texts["/home/brahyan/.config/niri/cfg/keybinds.kdl"]
     H.ok(keybinds ~= nil, "keybinds.kdl is managed")
-    H.contains(keybinds, 'Mod+Return { spawn "kitty"; }')
-    H.contains(keybinds, 'Mod+B { spawn "helium"; }')
-    H.contains(keybinds, 'Mod+Shift+B { spawn "zen-browser"; }')
+    H.contains(keybinds, 'spawn "kitty"; }')
+    H.contains(keybinds, '"noctalia" "msg" "volume-up"')
+    H.contains(keybinds, '"/home/brahyan/.scripts/wofi/cliphist"')
+    H.contains(keybinds, 'spawn-sh "noctalia msg power-cycle"')
+
+    -- a key bound twice is a config niri accepts and a user never notices
+    local seen, dupes = {}, {}
+    for key in keybinds:gmatch("[\r\n]%s*([%w+]+)%s+[^%s]") do
+      if key:match("^%u") or key:match("^Mod") or key:match("^CTRL") then
+        if seen[key] then dupes[#dupes + 1] = key end
+        seen[key] = true
+      end
+    end
+    H.eq(#dupes, 0, "duplicate keybinds: " .. table.concat(dupes, ", "))
 
     -- KDL has no "--" comments: a Lua comment leaking into a rendered file is
     -- a syntax error in the user's compositor config, not a cosmetic bug
@@ -134,31 +154,43 @@ H.describe("examples/cachyos-niri", function()
     end
   end)
 
-  H.it("renders this machine's display and wallpaper", function()
+  H.it("renders this machine's display, shell and theme", function()
     local built = evaluate()
     local byPath = {}
     for _, file in ipairs(built.manifest.files) do byPath[file.path] = file.text end
 
-    local display = byPath["/home/brahyan/.config/niri/display.kdl"]
+    local display = byPath["/home/brahyan/.config/niri/cfg/display.kdl"]
     H.contains(display, 'output "eDP-1" {')
     H.contains(display, 'mode "1920x1080@060.049"')
     H.contains(display, "scale 1.2")
 
-    local autostart = byPath["/home/brahyan/.config/niri/autostart.kdl"]
-    H.contains(autostart, "find /home/brahyan/Wall -maxdepth 1 -type f | shuf -n 1")
+    local autostart = byPath["/home/brahyan/.config/niri/cfg/autostart.kdl"]
+    H.contains(autostart, 'spawn-sh-at-startup "noctalia --daemon"')
     H.contains(autostart, 'spawn-at-startup "waybar"')
+    H.contains(autostart, 'spawn-at-startup "wl-paste" "--type" "text"')
+    H.contains(autostart, 'spawn-at-startup "/home/brahyan/.scripts/niri/niri_tilemod.py"')
+
+    local theme = byPath["/home/brahyan/.config/niri/cfg/theme.kdl"]
+    H.contains(theme, 'xcursor-theme "catppuccin-mocha-dark-cursors"')
+    H.contains(theme, 'match namespace="^waybar$"')
+    H.contains(theme, "blur true")
+
+    local main = byPath["/home/brahyan/.config/niri/config.kdl"]
+    H.ok(main ~= nil, "the entry file is config.kdl, not cfg/config.kdl")
+    H.contains(main, 'include "cfg/keybinds.kdl"')
+    H.ok(byPath["/home/brahyan/.config/niri/cfg/config.kdl"] == nil,
+      "no config.kdl inside cfg/")
   end)
 
-  H.it("a fixed wallpaper replaces the random one", function()
+  H.it("turning noctalia off takes its keys and daemon with it", function()
     local Eval = require("lib.eval")
     local original = io.open(ROOT .. "/hosts/cachyos.lua", "r")
     local source = original:read("a")
     original:close()
 
-    local tmp = os.tmpname() .. "-wall"
+    local tmp = os.tmpname() .. "-noctalia"
     os.execute("cp -r " .. ("'" .. ROOT .. "'") .. " " .. ("'" .. tmp .. "'"))
-    local patched = source:gsub('wallpaperDir = "/home/brahyan/Wall";',
-      'wallpaper = "/home/brahyan/Wall/one.png";')
+    local patched = source:gsub("noctalia = true;", "noctalia = false;")
     H.ok(source ~= patched, "the test patched the host file")
     local f = assert(io.open(tmp .. "/hosts/cachyos.lua", "w"))
     f:write(patched)
@@ -167,12 +199,31 @@ H.describe("examples/cachyos-niri", function()
     local result = Eval.evaluate({ root = tmp, entry = "flake-or-init.lua", host = "cachyos" })
     local Plan = require("lib.plan")
     local built = Plan.build(result.config, { host = result.host })
-    local text
-    for _, file in ipairs(built.manifest.files) do
-      if file.path:match("autostart%.kdl$") then text = file.text end
+
+    local byPath = {}
+    for _, file in ipairs(built.manifest.files) do byPath[file.path] = file.text end
+    local keybinds = byPath["/home/brahyan/.config/niri/cfg/keybinds.kdl"]
+    local autostart = byPath["/home/brahyan/.config/niri/cfg/autostart.kdl"]
+
+    H.ok(not keybinds:find("noctalia", 1, true), "no key spawns a shell that is off")
+    H.contains(keybinds, '{ spawn "wpctl" "set-volume"')
+    H.contains(keybinds, '{ spawn "playerctl" "play-pause"')
+    H.ok(not autostart:find("noctalia --daemon", 1, true), "no daemon is started")
+    H.contains(autostart, 'spawn-at-startup "waybar"')
+
+    -- the fallback keys must not collide with the ones that stayed
+    local seen, dupes = {}, {}
+    for key in keybinds:gmatch("[\r\n]%s*([%w+]+)%s+[^%s]") do
+      if key:match("^%u") or key:match("^Mod") or key:match("^CTRL") then
+        if seen[key] then dupes[#dupes + 1] = key end
+        seen[key] = true
+      end
     end
-    H.contains(text, '"-i" "/home/brahyan/Wall/one.png"')
-    H.ok(not text:find("shuf", 1, true), "no random pick when a file is given")
+    H.eq(#dupes, 0, "duplicate keybinds: " .. table.concat(dupes, ", "))
+    local opens = select(2, keybinds:gsub("{", ""))
+    local closes = select(2, keybinds:gsub("}", ""))
+    H.eq(opens, closes, "balanced braces without noctalia")
+
     os.execute("rm -rf " .. ("'" .. tmp .. "'"))
   end)
 

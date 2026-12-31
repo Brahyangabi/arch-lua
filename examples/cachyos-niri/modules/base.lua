@@ -25,7 +25,7 @@ return {
       browser = { type = types.str, default = "helium", description = "Browser spawned by Mod+B." },
       altBrowser = { type = types.str, default = "zen-browser", description = "Second browser, Mod+Shift+B." },
       fileManager = { type = types.str, default = "kitty -e superfile", description = "File manager spawned by Mod+E." },
-      keyboard = { type = types.str, default = "br", description = "xkb layout." },
+      keyboard = { type = types.str, default = "", description = "xkb layout; empty keeps the system default (localectl)." },
       modifier = { type = types.enum({ "Mod", "Super", "Alt" }), default = "Mod", description = "niri Mod key." },
       gaps = { type = types.int, default = 8, description = "Gaps between windows." },
       termFont = { type = types.str, default = "JetBrainsMono Nerd Font", description = "Terminal font." },
@@ -35,11 +35,15 @@ return {
       outputMode = { type = types.str, default = "1920x1080@060.049", description = "Mode string as niri reports it." },
       outputScale = { type = types.float, default = 1.2, description = "Output scale factor." },
 
-      -- wallpapers: one file, or a random one from a directory per start
-      wallpaper = { type = types.str, default = "", description = "Explicit wallpaper file; empty means use wallpaperDir." },
-      wallpaperDir = { type = types.str, default = "/home/brahyan/Wall", description = "Directory to pick a random wallpaper from." },
-      randomWallpaper = { type = types.bool, default = true, description = "Pick a random wallpaper at startup." },
+      -- noctalia owns the wallpaper and the notification daemon here, so
+      -- nothing in autostart draws a background
+      noctalia = { type = types.bool, default = true, description = "Run noctalia as the shell (panels, wallpaper, OSD)." },
+      scripts = { type = types.str, default = "/home/brahyan/.scripts", description = "Directory of helper scripts referenced by keybinds." },
+      cursorTheme = { type = types.str, default = "catppuccin-mocha-dark-cursors", description = "XCursor theme." },
+      cursorSize = { type = types.int, default = 18, description = "XCursor size." },
+      blur = { type = types.bool, default = true, description = "Blur under wofi/waybar and floating windows." },
       extraConfig = { type = types.lines, default = "", description = "Appended to misc.kdl." },
+      configSubdir = { type = types.str, default = "cfg", description = "Where the included .kdl files live, relative to ~/.config/niri." },
     },
 
     shell = {

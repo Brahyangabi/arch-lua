@@ -31,7 +31,7 @@ arch-lua import-packages            # writes modules/packages.lua from pacman
 # 2. see the diff, then rehearse it
 arch-lua plan --diff
 arch-lua apply --root-dir /tmp/rehearse --yes
-cat /tmp/rehearse/home/$(whoami)/.config/niri/keybinds.kdl
+cat /tmp/rehearse/home/$(whoami)/.config/niri/cfg/keybinds.kdl
 
 # 3. for real
 sudo arch-lua apply
@@ -49,30 +49,32 @@ from inside a profile directory that has its own copy.
 | terminal, browser, gaps, keyboard layout | `niri.*` in `hosts/cachyos.lua` |
 | a keybind | `modules/files/niri/keybinds.lua` |
 | monitors | `niri.output` / `outputMode` / `outputScale` in the host (defaults: `eDP-1`, `1920x1080@060.049`, 1.2) |
-| wallpapers | `niri.wallpaper` (one file) or `wallpaperDir` + `randomWallpaper` |
+| wallpapers | `~/.scripts/wofi/wallpaper` (noctalia owns the background here) |
 | username | `USER`/`HOME` at the top of `modules/niri.lua` and `users.primary` |
 | turn off a whole feature | `gaming.enable = false` in the host |
 
 ## The niri config
 
-niri reads `~/.config/niri/config.kdl`, which includes the nine other files.
-Every one of them is generated from the options in `modules/base.lua`, so:
+niri reads `~/.config/niri/config.kdl`, which includes nine files under
+`cfg/` — the layout this machine already has. Every one of them is generated
+from the options in `modules/base.lua`, so:
 
 - the terminal in the keybind and the terminal package come from `niri.terminal`
 - the keyboard layout appears in `config.kdl` *and* `input.kdl` from one option
+- turning `niri.noctalia = false` drops the daemon and the panel keys, and the
+  media/brightness keys fall back to `wpctl`/`playerctl`/`brightnessctl`
 - turning `niri.enable = false` removes all ten files and their packages
 
 Files under `~/.config` are written as root by `apply`, so `owner`/`group` are
 set to the user; that is why the templates set them explicitly.
 
-The wallpaper default is one random picture per session from `~/Wall`:
+There are no wallpaper options: noctalia draws the background, and
+`Mod+Shift+Return` opens its picker through `~/.scripts/wofi/wallpaper`. Adding
+`swaybg` on top would put two things in charge of the same pixels.
 
-```
-spawn-at-startup "sh" "-c" "swaybg -m fill -i "$(find /home/brahyan/Wall -maxdepth 1 -type f | shuf -n 1)""
-```
-
-`find | shuf` rather than a glob, so filenames with spaces survive. Set
-`niri.wallpaper` to a single path to pin one instead.
+The KDL is a transcription of the config that is running on this machine, not a
+fresh opinion, so a diff against `~/.config/niri/` should be small. If it is
+not, the template is wrong — fix it there.
 
 ## Package names
 
@@ -91,3 +93,10 @@ promotes it with `pacman -D --asexplicit` instead of reinstalling it. So
 Two things deliberately not declared here: things you build yourself from a
 directory in your home (a launcher, a script — that is not a package), and AUR
 entries you have not verified exist under those exact names.
+
+**Open question — noctalia.** It is listed in `archLua.packages` in
+`modules/niri.lua`, which is true for CachyOS (chaotic-aur is mirrored into
+pacman) and false for plain Arch, where it has to come from the AUR. If `pacman
+-S noctalia` on this box would fail, move it to `aurPackages` under its real AUR
+name — and confirm that name first, since a wrong AUR name only fails at apply
+time.
