@@ -147,10 +147,8 @@ function M.plan(ctx, stateDir, selection, opts)
           restored[path] = n
           local content = Tools.readFile(ctx, M.backupDir(stateDir, n) .. path)
           if content then
-            plan.restore[#plan.restore + 1] = {
-              path = path, from = n, bytes = #content,
-              content = content, mode = modeOf[path] or currentMode(ctx, path),
-            }
+            plan.restore[#plan.restore + 1] = { path = path, from = n, bytes = #content,
+              content = content, mode = modeOf[path] or currentMode(ctx, path) }
           else
             plan.missing[#plan.missing + 1] = { path = path, from = n }
           end

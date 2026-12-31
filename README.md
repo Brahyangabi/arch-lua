@@ -91,6 +91,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `apply` | converge the machine: repositories, packages, files, users, units; records a generation |
 | `generations [--json]` | list what each apply did |
 | `rollback [N]` | undo the newest generation (or everything newer than `N`): restore the files it replaced, with `--packages` the versions the cache still has |
+| `gc [--keep N]` | forget old generations and their backups; the newest complete one always survives |
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
 | `import-packages` | write `modules/packages.lua` from `pacman -Qqen`/`-Qqem` on this machine |
 | `eval` | print the fully resolved config as JSON |

@@ -94,5 +94,52 @@ and it must never become a dependency.
 - **Generations are ordered by number, not by time.** Two machines sharing a
   state directory would interleave; the lock in `/run/arch-lua` prevents that
   from happening concurrently, and nothing saner is claimed.
-- **No `gc` yet.** Backups accumulate: one copy of every file each apply
-  replaced. `arch-lua gc` (retention count) is the next piece of milestone 3.
+- **Backups accumulate until `gc` runs.** One copy of every file each apply
+  replaced, per generation; see below.
+
+## Forgetting generations
+
+`/var/lib/arch-lua` grows one directory per apply, and nothing removes them on
+its own:
+
+```
+arch-lua gc --dry-run         # what would go
+arch-lua gc                   # keep the last 10, ask first
+arch-lua gc --keep 3 --yes    # keep the last 3
+```
+
+Three rules, in order of how much they cost you if broken:
+
+1. **The newest complete generation is always kept**, even when `--keep` puts it
+   outside the window. It is the baseline the next `apply` diffs against, so
+   forgetting it would make the next plan look like a fresh machine — every
+   file "created", every package "installed".
+2. A generation file and its `backups/` directory are removed together, or not
+   at all; `gc` builds both paths from a generation number and refuses anything
+   that does not look like `<stateDir>/backups/NNNN`.
+3. A `backups/NNNN` with no generation file — a run killed between the two
+   writes — is removed and reported as orphaned, not silently left behind.
+
+`gc --json` and `--dry-run` work like the rest of the CLI. The bytes reported
+are what `du -sb` measured before removal; a generation that replaced no files
+contributes zero rather than "unknown".
+
+What protects the generations on their own: `apply` takes the lock in
+`/run/arch-lua`, and `gc` takes the same one, so a cleanup cannot race a
+converge.
+
+### If storage is actually the problem
+
+Config files are small — a hundred generations of `/etc` is a few megabytes.
+The things that fill an Arch disk are elsewhere:
+
+```
+pacman -Sc                    # the package cache: the real hog, and the one
+                              # `rollback --packages` reads from
+journalctl --vacuum-size=200M
+paccache -rk2                 # keep two versions of each cached package
+```
+
+`pacman -Sc` and `rollback --packages` pull in opposite directions: the cache
+is what makes a version downgrade possible. `paccache -rk2` is the usual middle
+ground — it keeps enough history for a rollback and drops the rest.

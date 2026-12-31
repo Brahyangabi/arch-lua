@@ -171,6 +171,16 @@ function M.removeFile(ctx, absPath)
   return ok and true or false
 end
 
+--- Remove a directory and everything under it.
+-- Only used by `gc`, which builds the path from a generation number; the
+-- caller is expected to have checked that the path is what it thinks it is.
+function M.removeTree(ctx, absPath)
+  local full = M.path(ctx, absPath)
+  local ok, _, code = os.execute("rm -rf " .. U.shellQuote(full))
+  if code ~= 0 then return false, "rm -rf failed for " .. full end
+  return true
+end
+
 --- stat a path: returns { mode = "0644", owner = "root", group = "root" } or nil.
 function M.stat(ctx, absPath)
   local ok, out = M.run(ctx, M.command(ctx, "stat",

@@ -18,6 +18,7 @@ local Apply = require("lib.apply")
 local Reconcile = require("lib.reconcile")
 local Generations = require("lib.generations")
 local Rollback = require("lib.rollback")
+local Gc = require("lib.gc")
 local Machine = require("lib.machine")
 local VERSION = require("lib.version")
 
@@ -25,7 +26,7 @@ local M = {}
 
 local VALUE_FLAGS = {
   host = true, repo = true, entry = true, out = true, path = true,
-  ["root-dir"] = true, overwrite = true,
+  ["root-dir"] = true, overwrite = true, keep = true,
 }
 
 local USAGE = [==[
@@ -38,6 +39,7 @@ commands:
   apply               converge the system to the profile, recording a generation
   generations         list applied generations
   rollback [N]        undo the newest generation (or everything newer than N)
+  gc                  forget old generations and their backups
   machine             what /etc/arch-lua says this machine is running
   import-packages     write modules/packages.lua from what is installed here
   init [DIR]          create a working profile in DIR (default: .)
@@ -74,6 +76,12 @@ apply options:
   --force            overwrite an existing file
   --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
   --verbose           print every command that runs
+
+gc options:
+  --keep N            how many generations to keep (default 10); the newest
+                      complete one is always kept, it is the diff baseline
+  --yes               do not ask for confirmation
+  --dry-run           show what would be forgotten, change nothing
 
 rollback options:
   --packages          also restore the package versions the target recorded,
@@ -581,7 +589,7 @@ end
 
 --- The state directory for a command that must work when the profile does not
 -- evaluate: rolling back a broken config is exactly when you need it.
-local function rollbackStateDir(flags, scriptDir)
+local function machineStateDir(flags, scriptDir, command)
   local okEval, result = pcall(evaluate, flags, scriptDir, nil)
   if okEval then
     return (result.config.archLua.stateDir or Rollback.DEFAULT_STATE_DIR),
@@ -589,8 +597,89 @@ local function rollbackStateDir(flags, scriptDir)
   end
   local reason = tostring(result):gsub("^arch%-lua:%s*", "")
   io.stderr:write("note: the profile did not evaluate (" .. reason .. ")\n")
-  io.stderr:write("note: using " .. Rollback.DEFAULT_STATE_DIR .. "; rollback needs the generations, not the repo\n")
+  io.stderr:write("note: using " .. Rollback.DEFAULT_STATE_DIR .. "; " .. command
+    .. " needs the generations, not the repo\n")
   return Rollback.DEFAULT_STATE_DIR, Rollback.DEFAULT_RUN_DIR, nil
+end
+
+commands.gc = function(flags, scriptDir, positional)
+  local stateDir, runDir, repoRoot = machineStateDir(flags, scriptDir, "gc")
+  local ctx = buildContext(flags)
+  ctx.repoRoot = repoRoot
+
+  local keep = Gc.DEFAULT_KEEP
+  if flags.keep ~= nil then
+    local raw = tostring(flags.keep)
+    if not raw:match("^%d+$") then
+      error(string.format("arch-lua: --keep wants a number, not '%s'", raw), 0)
+    end
+    keep = tonumber(raw)
+  end
+
+  local plan = Gc.plan(ctx, stateDir, { keep = keep })
+
+  local note
+  if flags["dry-run"] then
+    note = "(dry run: nothing was forgotten)"
+  elseif not Gc.empty(plan) then
+    note = "(nothing forgotten yet: the list below is what will go)"
+  end
+
+  if flags.json then
+    writeOut(Json.encode({
+      keep = Json.array(plan.keep),
+      remove = Json.array(plan.remove),
+      orphans = Json.array(plan.orphans),
+      bytes = plan.bytes,
+      measured = plan.measured,
+      dryRun = flags["dry-run"] and true or false,
+    }, { indent = 2 }), flags)
+  else
+    writeOut(Gc.render(plan, { note = note }), flags)
+  end
+
+  if flags["dry-run"] or Gc.empty(plan) then return 0 end
+
+  if not flags.yes then
+    local target = Tools.isRealRoot(ctx) and stateDir or ctx.rootDir .. stateDir
+    if not confirm(string.format("\nforget %d generation(s) and %d orphaned backup(s) in %s? [y/N] ",
+        #plan.remove, #plan.orphans, target)) then
+      io.stderr:write("aborted: nothing was forgotten\n")
+      return 1
+    end
+  end
+
+  local locked, lockErr = Apply.acquireLock(ctx, runDir)
+  if not locked then error("arch-lua: " .. tostring(lockErr), 0) end
+  local okRun, report = pcall(Gc.execute, ctx, plan)
+  Apply.releaseLock(ctx, runDir)
+  printContextNotes(ctx)
+  if not okRun then error(report, 0) end
+
+  if flags.json then
+    writeOut(Json.encode({
+      removed = Json.array(report.removed),
+      orphans = Json.array(report.orphaned),
+      failed = Json.array(report.failed),
+      bytes = plan.bytes,
+    }, { indent = 2 }), flags)
+  else
+    io.write("\n")
+    for _, n in ipairs(report.removed) do
+      io.write(string.format("  forgot  generation %04d and its backups\n", n))
+    end
+    for _, name in ipairs(report.orphaned) do
+      io.write(string.format("  removed orphaned backup %s\n", name))
+    end
+    for _, f in ipairs(report.failed) do
+      io.write(string.format("  FAILED  %s: %s\n", tostring(f.what), tostring(f.err)))
+    end
+    if plan.measured then
+      io.write(string.format("\n  freed about %s\n", U.humanBytes(plan.bytes)))
+    end
+    io.write(string.format("  %d generation(s) kept\n", #plan.keep))
+  end
+  return report.ok and 0 or 1
 end
 
 local function generationList(numbers)
@@ -600,7 +689,7 @@ local function generationList(numbers)
 end
 
 commands.rollback = function(flags, scriptDir, positional)
-  local stateDir, runDir, repoRoot = rollbackStateDir(flags, scriptDir)
+  local stateDir, runDir, repoRoot = machineStateDir(flags, scriptDir, "rollback")
   local ctx = buildContext(flags)
   ctx.repoRoot = repoRoot
 
