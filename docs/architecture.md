@@ -97,6 +97,31 @@ engine treats it as *both* when validating (so `groups.wheel = {}` and
 carries the `Json.array` marker, which `plan` uses for the fields the manifest
 schema defines as arrays.
 
+## From manifest to machine
+
+Evaluation produces the manifest; `lib/reconcile.lua` turns it into actions and
+`lib/apply.lua` runs them. The shape is deliberately boring:
+
+```
+manifest ─┐
+          ├─▶ backend.detect(ctx) ─▶ state ─▶ backend.plan(manifest, state)
+machine ──┘                                              │
+                                                         ▼
+                              actions sorted by priority ─▶ execute ─▶ generation
+```
+
+Each backend owns one domain (`pacman`, `files`, `users`, `systemd`) and nothing
+else; the only thing they share is `lib/tools.lua`, which is where the root
+directory, the tool path, the dry-run flag and the warning list live. `plan` and
+`apply` call the same `detect` and `plan`; `apply` is the one that also calls
+`execute`. That is why a plan can be trusted as a dry run — it is not a
+re-implementation of the apply path, it is the first two thirds of it.
+
+Detection is separated from execution at the level of `Tools.query` (always
+runs) versus `Tools.run` (refuses under `--dry-run`), so a dry run still reads
+the machine and still prints the real diff. `docs/apply.md` covers priorities,
+backups, locking and the generation record.
+
 ## Deliberate limitations of milestone 1
 
 - `files`, `users`, `systemd` are plain `attrsOf attrs`: per-entry defaults and

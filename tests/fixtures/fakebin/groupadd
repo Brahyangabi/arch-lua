@@ -1,0 +1,10 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "groupadd $*" >> "$STATE/log"
+mkdir -p "$ROOT/etc"
+touch "$ROOT/etc/group"
+name="$1"
+grep -q "^${name}:" "$ROOT/etc/group" && exit 9
+gid=$(( 1000 + $(wc -l < "$ROOT/etc/group") ))
+printf '%s:x:%s:\n' "$name" "$gid" >> "$ROOT/etc/group"
+exit 0

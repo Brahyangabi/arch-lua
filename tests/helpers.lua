@@ -68,25 +68,85 @@ function Helpers.plan(files, opts)
   return Plan.build(result.config, { host = result.host }), result
 end
 
+--- Install the stateful fake tools (pacman, systemctl, groupadd, useradd,
+-- usermod) bound to `root`, and return { toolPath, root, stateDir }.
+-- The tools are real shell scripts, so the pipeline under test is the real one:
+-- only the operating system is fake.
+function Helpers.fakeTools(root)
+  local toolsDir = root .. "/.tools"
+  mkdirp(toolsDir)
+  local names = { "pacman", "systemctl", "groupadd", "useradd", "usermod" }
+  for _, name in ipairs(names) do
+    local src = assert(io.open(H.TESTS .. "/fixtures/fakebin/" .. name, "r"))
+    local content = src:read("a")
+    src:close()
+    local dst = assert(io.open(toolsDir .. "/" .. name, "w"))
+    dst:write(content)
+    dst:close()
+    os.execute("chmod +x " .. shellQuote(toolsDir .. "/" .. name))
+  end
+
+  local stateDir = root .. "/.state"
+  mkdirp(stateDir)
+  for _, f in ipairs({ "explicit", "foreign", "versions", "enabled", "log" }) do
+    local fh = assert(io.open(stateDir .. "/" .. f, "a"))
+    fh:close()
+  end
+  mkdirp(root .. "/etc")
+  mkdirp(root .. "/var/lib")
+
+  local env = assert(io.open(toolsDir .. "/state.env", "w"))
+  env:write(string.format('ROOT=%q\nSTATE=%q\n', root, stateDir))
+  env:close()
+
+  return { toolPath = toolsDir, root = root, stateDir = stateDir }
+end
+
+--- Read one of the fake tools' state files (explicit, enabled, log, ...).
+function Helpers.state(tools, name)
+  local f = io.open(tools.stateDir .. "/" .. name, "r")
+  if not f then return "" end
+  local content = f:read("a")
+  f:close()
+  return content
+end
+
 --- Run the CLI in a subprocess and capture output + exit code.
-function Helpers.cli(args, cwd)
+function Helpers.cli(args, cwd, env)
   local repo = H.REPO
   if not repo then
     local src = debug.getinfo(1, "S").source:match("^@(.*)$") or "."
     repo = src:match("^(.*)/[^/]*$") or "."
     repo = repo:match("^(.*)/[^/]*$") or "."
   end
-  local cmd = string.format("cd %s && %s %s %s 2>&1",
+  local prefix = ""
+  for k, v in pairs(env or {}) do
+    prefix = prefix .. string.format("%s=%s ", k, shellQuote(v))
+  end
+  local errFile = os.tmpname()
+  local cmd = string.format("cd %s && %s%s %s %s 2>%s",
     shellQuote(cwd or repo),
+    prefix,
     shellQuote(H.LUA),
     shellQuote(repo .. "/bin/arch-lua"),
-    args or "")
-  local pipe = assert(io.popen(cmd .. "; echo \"__EXIT:$?\""))
+    args or "",
+    shellQuote(errFile))
+  local pipe = assert(io.popen(cmd .. '; echo "__EXIT:$?"'))
   local out = pipe:read("a")
   pipe:close()
+  local errHandle = io.open(errFile, "r")
+  local err = errHandle and errHandle:read("a") or ""
+  if errHandle then errHandle:close() end
+  os.remove(errFile)
   local code = tonumber(out:match("__EXIT:(%d+)%s*$") or "?")
   out = out:gsub("__EXIT:%d+%s*$", "")
-  return out, code
+  return out, code, err
+end
+
+--- Like Helpers.cli, but with stderr folded into the returned text.
+function Helpers.cliText(args, cwd, env)
+  local out, code, err = Helpers.cli(args, cwd, env)
+  return out .. (err or ""), code
 end
 
 return Helpers

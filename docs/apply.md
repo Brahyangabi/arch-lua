@@ -1,0 +1,160 @@
+# How `apply` works
+
+`plan` and `apply` are the same computation; `apply` is the one that runs the
+result. This document is about everything between "the manifest exists" and
+"the machine changed".
+
+## The pipeline
+
+```
+config ──▶ Plan.build ──▶ manifest ──┐
+                                     ├─▶ Reconcile.plan ──▶ actions ──▶ print
+machine state ──▶ backends.detect ───┘                             │
+                                                                   ▼
+                                                    Apply.transaction ──▶ generation
+```
+
+`detect` reads the machine, `plan` diffs the manifest against what it read, and
+`execute` runs each action. Nothing in `detect` mutates anything, which is what
+makes `plan` safe to run as often as you like and `--dry-run` honest: it calls
+the same three functions and stops before the third.
+
+## The single fork point
+
+Every backend talks to the outside world through `lib/tools.lua`, which builds a
+context:
+
+```lua
+{ rootDir = "/", toolPath = nil, dryRun = false, log = {}, commands = {}, queries = {}, warnings = {} }
+```
+
+- `Tools.path(ctx, "/etc/sway/config")` → `/etc/sway/config`, or
+  `/mnt/target/etc/sway/config` under `--root-dir`.
+- `Tools.command(ctx, "pacman", {...})` → an argv table prefixed with
+  `$ARCH_LUA_TOOLPATH` when set, so tests can swap in fake binaries.
+- `Tools.query(...)` always runs; `Tools.run(...)` refuses under `dryRun` and
+  records the command instead. Detection must use `query` — a dry run still has
+  to know what is installed to tell you what would change.
+- `Tools.warn(ctx, ...)` collects notes that the CLI prints on **stderr** and
+  that `--json` includes as `notes`, so stdout stays machine-readable.
+
+That is the whole testability story: `--root-dir` moves the filesystem,
+`ARCH_LUA_TOOLPATH` moves the binaries, and the suite therefore runs the real
+reconciler on a fake machine with no root and no pacman.
+
+## Order
+
+Actions are sorted by `priority`, then by the order they were generated. The
+numbers are deliberate:
+
+| priority | backend | action | why here |
+|---|---|---|---|
+| 10 | pacman | `sync` (`pacman -Syu`) | a partial-upgrade install is the classic Arch breakage; upgrade first or not at all |
+| 20 | pacman | `install` (`-S --needed --noconfirm`) | before files that may need the packages |
+| 25 | pacman | `aur` (helper `-S --needed`) | after sync, since `makepkg` builds against the new system |
+| 30 | users | `groupadd` | groups before users, so `-G` can name them |
+| 35 | users | `useradd` (`-m -s SHELL -c COMMENT -G ...`) | |
+| 36 | users | `usermod -aG` | only the missing supplementary groups |
+| 37 | users | `usermod -s` | shell drift |
+| 38 | users | `password` | **blocked**: secrets are not decrypted yet |
+| 50 | files | `write` | after accounts, so ownership can be applied |
+| 51 | files | `mode`, `owner` | separate action so a mode-only fix touches no content |
+| 59 | systemd | `daemon-reload` | after units may have changed on disk |
+| 60 | systemd | `enable` / `disable` (`--root=DIR` off-root) | last |
+| 90 | pacman | `remove` | only with prune; after installs so a rename is not a window of nothing |
+| 95 | files | `remove` | last: content that nothing references any more |
+
+## Backends
+
+**pacman** (`lib/backends/pacman.lua`). Sync runs once, first, and only when
+there is something to install, remove or `--no-upgrade` is absent. Explicit
+packages are compared against `pacman -Qqen`, AUR packages against `pacman -Qqem`;
+declared-but-missing AUR packages go through `archLua.aurHelper` (default
+`paru`) and are reported as `available` rather than silently assumed. If pacman
+is missing the backend warns, plans the file/user/unit work anyway, and says so
+on stderr. Removal requires `archLua.prune = true`, minus `keepPackages`, minus
+`--no-remove`.
+
+**files** (`lib/backends/files.lua`). Files are rendered text, hashed with
+SHA-256. Missing → `write`. Different → `write`, after copying the old content
+to `backups/<generation><path>`. Mode and owner are separate actions on the
+same path so that a `chmod` does not rewrite the file. A path that is in the
+previous generation but not in the new manifest is removed — unless its current
+hash is not the one we wrote, in which case it is treated as yours: warned
+about, backed up, left in place.
+
+**users** (`lib/backends/users.lua`). Groups and users are created, never
+deleted, because deleting an account or group can orphan files and nothing in
+the manifest says "this machine has no other users". Supplementary groups are
+added one by one. A declared `hashedPasswordFile` becomes a `password` action
+marked `blocked`: the secrets backend does not exist yet, and pretending an
+account is converged when its password was never set would be worse than
+failing.
+
+**systemd** (`lib/backends/systemd.lua`). `systemctl is-enabled` for detection,
+`daemon-reload` then `enable`/`disable` for execution, and `--root=DIR` appended
+when the context is not the real root (enabling a unit of a directory-mounted
+system). User units are planned and reported; they are enabled with
+`systemctl --user` only when the context is the live root.
+
+## The transaction
+
+`Apply.transaction`:
+
+1. takes the lock in `$runDir/lock` (`mkdir` is the atomic primitive; the pid is
+   written inside; a lock whose pid is not alive — checked with `kill -0` **and**
+   `ps -p`, because `kill -0` returns EPERM for root's processes — is broken
+   with a note),
+2. allocates `generation = max(existing) + 1`,
+3. executes every action, collecting `applied` and `failed` with messages,
+4. writes `generations/NNNN.json`.
+
+An action failure does not abort the rest: the remaining actions are still
+independent, and the report plus the generation record are more useful with the
+full picture than with the first error. The generation is `complete: false` if
+anything failed, and only complete generations are used as the baseline for the
+next diff — otherwise a half-applied change would look like the intended state.
+
+```json
+{
+  "schema": 1, "generation": 4, "host": "desktop", "complete": true,
+  "createdAt": "2026-12-31T10:22:31Z", "manifestHash": "b3d2…",
+  "actions": [ { "backend": "files", "op": "write", "description": "create /etc/sway/config", "ok": true, "message": "created /etc/sway/config" } ],
+  "backups": [ "/etc/sway/config" ],
+  "versions": { "sway": "1.10-1" },
+  "manifest": { "…": "the full desired state, so rollback needs no git checkout" }
+}
+```
+
+## Rehearsing without root or pacman
+
+```sh
+arch-lua apply --root-dir /tmp/target --yes
+```
+
+Writes land under `/tmp/target`, the lock under `/tmp/target/run/arch-lua`, and
+generations under `/tmp/target/var/lib/arch-lua`. If you also want to avoid
+touching the host's package manager, put fake binaries on the path:
+
+```sh
+ARCH_LUA_TOOLPATH=/tmp/fakebin arch-lua apply --root-dir /tmp/target --yes
+```
+
+`tests/fixtures/fakebin/` holds the suite's versions: they keep state (installs
+are remembered, `groupadd` writes the target's `/etc/group`, `systemctl enable`
+records the unit), which is what makes a second `apply` a real idempotence test
+rather than a coincidence.
+
+## Limits, stated plainly
+
+- **Not atomic.** No snapshots. If the machine dies mid-apply, the generation
+  file records what had been done, and re-running converges.
+- **AUR builds are unsandboxed** and use whatever helper is configured; the
+  resolver can see them but cannot verify their contents.
+- **No rollback command yet.** The data is there — backups, versions, the
+  manifest per generation — but replaying it is milestone 3.
+- **First-run package ordering is not transactional**: `-Syu` then `-S` is the
+  correct order for Arch, not a guarantee that a mirror will not vanish.
+- **`/etc` is only touched for paths you declare.** Files that Arch packages
+  own are left alone; `apply` never rewrites a `pacman`-managed config behind
+  the package database's back.

@@ -142,6 +142,13 @@ function M.splitPath(s)
   return parts
 end
 
+--- Quote a string for /bin/sh.
+function M.shellQuote(s)
+  s = tostring(s)
+  if s:match("^[%w%-%._/+=:,@%%]+$") then return s end
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
 --- Collapse '.', '..' and duplicate separators in an absolute path.
 function M.normalizePath(p)
   local absolute = p:sub(1, 1) == "/"

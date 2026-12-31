@@ -1,7 +1,8 @@
 -- lib/cli.lua -- the `arch-lua` command line.
 --
--- Reporting only: the evaluator is pure, and `init` writes nothing outside the
--- directory it is pointed at. No command here changes the system.
+-- `plan` reads the system and prints a diff. `apply` is the only command that
+-- changes anything, it always shows the diff first, and it needs root unless
+-- you point it at a fake root with --root-dir.
 
 local U = require("lib.util")
 local Json = require("lib.json")
@@ -12,12 +13,17 @@ local Modules = require("lib.modules")
 local FlakeRef = require("lib.flakeref")
 local Lock = require("lib.lock")
 local Scaffold = require("lib.scaffold")
+local Tools = require("lib.tools")
+local Apply = require("lib.apply")
+local Reconcile = require("lib.reconcile")
+local Generations = require("lib.generations")
 local VERSION = require("lib.version")
 
 local M = {}
 
 local VALUE_FLAGS = {
   host = true, repo = true, entry = true, out = true,
+  ["root-dir"] = true,
 }
 
 local USAGE = [==[
@@ -26,8 +32,10 @@ arch-lua -- declarative Arch Linux, evaluated in Lua
 usage: arch-lua <command> [path[#host]] [options]
 
 commands:
+  plan                show what would change (read-only; the default)
+  apply               converge the system to the profile, recording a generation
+  generations         list applied generations
   init [DIR]          create a working profile in DIR (default: .)
-  plan                render the desired-state manifest (default; dry run)
   eval                print the fully resolved config as JSON
   check               evaluate and report assertions/warnings
   flake               show the entry file: default host, hosts, inputs, lock
@@ -39,7 +47,7 @@ commands:
 flake-style selection (the same idea as `nixos-rebuild --flake .#host`):
   arch-lua plan              default host, repo found above the cwd
   arch-lua plan .#desktop    host "desktop" from the repo in .
-  arch-lua plan /srv/cfg#web host "web" from /srv/cfg
+  arch-lua apply /srv/cfg#web
 
 options:
   --host NAME         host to evaluate (default: the entry file's `default`)
@@ -47,8 +55,17 @@ options:
                       from the current directory for flake-or-init.lua)
   --entry FILE        entry file name (default: flake-or-init.lua)
   --json              machine readable output
+  --diff              with `plan --json`: include the pending actions
   --defs              with `eval`: also show which module defined what
   --out FILE          write output to a file instead of stdout
+
+apply options:
+  --dry-run           compute and show the plan, change nothing
+  --yes               do not ask for confirmation
+  --no-remove         ignore archLua.prune for this run
+  --no-upgrade        never run `pacman -Syu` before installing
+  --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
+  --verbose           print every command that runs
 
 init options:
   --from-system       seed packages from the running machine (pacman -Qqen)
@@ -98,14 +115,6 @@ local function cwd()
   return os.getenv("PWD") or "."
 end
 
-local function readFile(path)
-  local f = io.open(path, "r")
-  if not f then return nil end
-  local content = f:read("a")
-  f:close()
-  return content
-end
-
 --- Locate the config repo: flake reference, --repo, $ARCH_LUA_REPO, then walk
 -- up from the cwd looking for the entry file.
 local function resolveRoot(flags, entryName, scriptDir, ref)
@@ -130,7 +139,6 @@ local function resolveRoot(flags, entryName, scriptDir, ref)
     if not parent or parent == "" or parent == dir then break end
     dir = parent
   end
-  -- fall back to the directory holding the tool (dev checkout layout)
   local dev = (scriptDir or "."):match("^(.*)/[^/]*$")
   if dev and fileExists(dev .. "/" .. entryName) then return U.absPath(cwd(), dev) end
   return nil
@@ -165,7 +173,6 @@ local function failAssertions(result)
     #result.assertions), 0)
 end
 
---- Warn when arch-lua.lock no longer matches the entry file's inputs.
 local function reportLock(root, inputs)
   local status = Lock.check(root, inputs)
   if status.status == "ok" then return end
@@ -173,7 +180,7 @@ local function reportLock(root, inputs)
   io.stderr:write("  run: arch-lua lock\n")
 end
 
---- Evaluate the selected host. Returns result, root.
+--- Evaluate the selected host. Returns result.
 local function evaluate(flags, scriptDir, ref)
   local entryName = flags.entry or "flake-or-init.lua"
   local root = resolveRoot(flags, entryName, scriptDir, ref)
@@ -195,9 +202,249 @@ local function evaluate(flags, scriptDir, ref)
   return result
 end
 
+--- The system-facing context: where to operate and how loudly.
+local function buildContext(flags)
+  local verbose = flags.verbose and true or false
+  return Tools.new({
+    rootDir = flags["root-dir"] or "/",
+    toolPath = os.getenv("ARCH_LUA_TOOLPATH"),
+    dryRun = flags["dry-run"] and true or false,
+    log = function(msg)
+      if verbose then io.stderr:write(msg .. "\n") end
+    end,
+  })
+end
+
+local function slimActions(plan)
+  local out = {}
+  for _, a in ipairs(plan.actions or {}) do
+    local entry = {
+      backend = a.backend,
+      op = a.op,
+      description = Reconcile.describe(a),
+      priority = a.priority,
+    }
+    if a.packages then entry.packages = a.packages end
+    if a.file then entry.path = a.file.path; entry.sha256 = a.file.sha256 end
+    if a.unit then entry.unit = a.unit end
+    if a.group then entry.group = a.group end
+    if a.user then entry.user = a.user end
+    if a.blocked then entry.blocked = true; entry.reason = a.reason end
+    out[#out + 1] = entry
+  end
+  return out
+end
+
+-- Notes accumulate as we run (the lock, for instance, is only taken after the
+-- plan is printed), so remember how many we have already shown.
+local noteCursor = 0
+local function printContextNotes(ctx)
+  for i = noteCursor + 1, #ctx.warnings do
+    io.stderr:write("note: " .. ctx.warnings[i] .. "\n")
+  end
+  noteCursor = #ctx.warnings
+end
+
+local function confirm(question)
+  io.write(question)
+  io.flush()
+  local answer = io.read("l")
+  if not answer then return false end
+  answer = answer:gsub("%s+$", ""):lower()
+  return answer == "y" or answer == "yes"
+end
+
 -- Commands ---------------------------------------------------------------
 
 local commands = {}
+
+commands.plan = function(flags, scriptDir, positional)
+  local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
+  reportWarnings(result)
+  reportLock(result.root, result.entry.inputs)
+  failAssertions(result)
+
+  local built = Plan.build(result.config, { host = result.host })
+  for _, w in ipairs(built.warnings or {}) do
+    io.stderr:write("warning: " .. w .. "\n")
+  end
+
+  local ctx = buildContext(flags)
+  local plan = Apply.planFor(ctx, built.manifest, {
+    noRemove = flags["no-remove"],
+    noUpgrade = flags["no-upgrade"],
+  })
+  printContextNotes(ctx)
+
+  if flags.json then
+    if flags.diff then
+      writeOut(Json.encode({
+        manifest = built.manifest,
+        manifestHash = built.hash,
+        actions = slimActions(plan),
+        notes = ctx.warnings,
+      }, { indent = 2 }), flags)
+    else
+      writeOut(Json.encode(built.manifest, { indent = 2 }), flags)
+    end
+  else
+    writeOut(Plan.render(built, { plan = plan }), flags)
+  end
+  return 0
+end
+
+commands.apply = function(flags, scriptDir, positional)
+  local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
+  reportWarnings(result)
+  reportLock(result.root, result.entry.inputs)
+  failAssertions(result)
+
+  local built = Plan.build(result.config, { host = result.host })
+  for _, w in ipairs(built.warnings or {}) do
+    io.stderr:write("warning: " .. w .. "\n")
+  end
+
+  local ctx = buildContext(flags)
+
+  local plan = Apply.planFor(ctx, built.manifest, {
+    noRemove = flags["no-remove"],
+    noUpgrade = flags["no-upgrade"],
+  })
+  printContextNotes(ctx)
+
+  local upToDate = #plan.actions == 0
+  local note
+  if upToDate then
+    note = "(nothing to do: the system already matches this profile)"
+  elseif flags["dry-run"] then
+    note = "(dry run: nothing will be installed, written or reloaded)"
+  else
+    note = "(nothing applied yet: the plan below is what will run)"
+  end
+
+  if not flags.json then
+    writeOut(Plan.render(built, {
+      plan = plan,
+      prune = built.manifest.packages.prune and not flags["no-remove"],
+      note = note,
+    }), flags)
+  end
+
+  if upToDate then
+    if flags.json then
+      writeOut(Json.encode({ host = built.manifest.host, changed = 0, actions = {} },
+        { indent = 2 }), flags)
+    end
+    return 0
+  end
+
+  if flags["dry-run"] then
+    if flags.json then
+      writeOut(Json.encode({
+        host = built.manifest.host, changed = #plan.actions, dryRun = true,
+        actions = slimActions(plan),
+      }, { indent = 2 }), flags)
+    else
+      io.write(string.format("\ndry run: %d action(s) would run\n", #plan.actions))
+    end
+    return 0
+  end
+
+  if not flags.yes then
+    local target = Tools.isRealRoot(ctx) and "/" or ctx.rootDir
+    if not confirm(string.format("\napply these %d change(s) to %s? [y/N] ",
+        #plan.actions, target)) then
+      io.stderr:write("aborted: nothing was changed\n")
+      return 1
+    end
+  end
+
+  -- Writing to the real filesystem needs root; a plan or a dry run does not.
+  if Tools.isRealRoot(ctx) and not Tools.canChown(ctx) then
+    error("arch-lua: apply needs root\n" ..
+      "  try: sudo arch-lua apply   (or --root-dir DIR to rehearse elsewhere)", 0)
+  end
+
+  local locked, lockErr = Apply.acquireLock(ctx, built.manifest.settings.runDir)
+  if not locked then error("arch-lua: " .. tostring(lockErr), 0) end
+  printContextNotes(ctx)
+
+  local okRun, report = pcall(Apply.transaction, ctx, built.manifest, built.hash, plan, {
+    noRemove = flags["no-remove"],
+  })
+  Apply.releaseLock(ctx, built.manifest.settings.runDir)
+  if not okRun then error(report, 0) end
+
+  if flags.json then
+    writeOut(Json.encode({
+      host = built.manifest.host,
+      generation = report.generation,
+      complete = report.complete,
+      path = report.path,
+      applied = #report.applied,
+      failed = #report.failed,
+      actions = slimActions(plan),
+    }, { indent = 2 }), flags)
+  else
+    io.write("\n")
+    for _, r in ipairs(report.applied) do
+      io.write(string.format("  ok      %s\n", tostring(r.message)))
+    end
+    for _, f in ipairs(report.failed) do
+      io.write(string.format("  FAILED  %s\n", tostring(f.err)))
+    end
+    io.write(string.format("\ngeneration %04d %s\n", report.generation,
+      report.complete and "written" or "written (incomplete: some actions failed)"))
+    io.write(string.format("  %d applied, %d failed\n", #report.applied, #report.failed))
+    if not report.complete then
+      io.write("  previous generations are untouched; fix the failures and re-run\n")
+    end
+  end
+  return report.complete and 0 or 1
+end
+
+commands.generations = function(flags, scriptDir, positional)
+  local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
+  local ctx = buildContext(flags)
+  local stateDir = result.config.archLua.stateDir or "/var/lib/arch-lua"
+  local numbers = Generations.list(ctx, stateDir)
+
+  if flags.json then
+    local out = {}
+    for _, n in ipairs(numbers) do
+      local gen = Generations.read(ctx, stateDir, n) or {}
+      out[#out + 1] = {
+        generation = n,
+        host = gen.host,
+        createdAt = gen.createdAt,
+        complete = gen.complete and true or false,
+        manifestHash = gen.manifestHash,
+        actions = #(gen.actions or {}),
+      }
+    end
+    writeOut(Json.encode(out, { indent = 2 }), flags)
+    return 0
+  end
+
+  if #numbers == 0 then
+    writeOut(string.format("no generations yet in %s", Tools.path(ctx, stateDir)), flags)
+    return 0
+  end
+
+  local lines = {
+    string.format("%-6s %-21s %-12s %-9s %-7s %s",
+      "gen", "created (UTC)", "host", "complete", "actions", "manifest"),
+  }
+  for _, n in ipairs(numbers) do
+    local gen = Generations.read(ctx, stateDir, n) or {}
+    lines[#lines + 1] = string.format("%04d   %-21s %-12s %-9s %-7d %s",
+      n, tostring(gen.createdAt or "?"), tostring(gen.host or "?"),
+      gen.complete and "yes" or "no", #(gen.actions or {}),
+      tostring(gen.manifestHash or "?"):gsub("^sha256:", ""):sub(1, 16))
+  end
+  writeOut(table.concat(lines, "\n"), flags)
+  return 0
+end
 
 commands.init = function(flags, scriptDir, positional)
   local dir = positional[2] or "."
@@ -229,7 +476,6 @@ commands.init = function(flags, scriptDir, positional)
     force = flags.force and true or false,
   })
 
-  -- the lock is derived from what is on disk now
   local entryName = flags.entry or "flake-or-init.lua"
   local entryInputs = {}
   local okLoad, entry = pcall(Modules.loadEntry, root, entryName)
@@ -255,37 +501,13 @@ commands.init = function(flags, scriptDir, positional)
   for _, note in ipairs(notes) do
     io.stderr:write("note: " .. note .. "\n")
   end
-  local hostFile
-  if root == cwd() then
-    hostFile = "hosts/" .. host .. ".lua"
-  elseif root:sub(1, #cwd() + 1) == cwd() .. "/" then
-    hostFile = root:sub(#cwd() + 2) .. "/hosts/" .. host .. ".lua"
-  else
-    hostFile = root .. "/hosts/" .. host .. ".lua"
-  end
   io.write(string.format([[
 next:
-  1. edit %s   (the only machine-specific file)
+  1. edit %s/hosts/%s.lua   (the only machine-specific file)
   2. arch-lua plan
-  3. git add -A && git commit -m "profile: %s"
-]], hostFile, host))
+  3. sudo arch-lua apply
+]], root == cwd() and "." or root, host))
   return 0
-end
-
-commands.plan = function(flags, scriptDir, positional)
-  local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
-  reportWarnings(result)
-  reportLock(result.root, result.entry.inputs)
-  failAssertions(result)
-  local built = Plan.build(result.config, { host = result.host })
-  for _, w in ipairs(built.warnings or {}) do
-    io.stderr:write("warning: " .. w .. "\n")
-  end
-  if flags.json then
-    writeOut(Json.encode(built.manifest, { indent = 2 }), flags)
-  else
-    writeOut(Plan.render(built), flags)
-  end
 end
 
 commands.eval = function(flags, scriptDir, positional)
@@ -312,6 +534,7 @@ commands.eval = function(flags, scriptDir, positional)
     end
     writeOut(table.concat(lines, "\n"), flags)
   end
+  return 0
 end
 
 commands.check = function(flags, scriptDir, positional)
@@ -323,6 +546,7 @@ commands.check = function(flags, scriptDir, positional)
   end
   writeOut(string.format("ok: %s evaluated, %d options, %d module(s), 0 assertion failures",
     result.host, result.optionCount, #result.modules), flags)
+  return 0
 end
 
 commands.flake = function(flags, scriptDir, positional)
@@ -340,7 +564,7 @@ commands.flake = function(flags, scriptDir, positional)
       inputs = entry.inputs or {},
       lock = { status = status.status, detail = status.stale, reason = status.reason },
     }, { indent = 2 }), flags)
-    return
+    return 0
   end
 
   local out = {
@@ -364,6 +588,7 @@ commands.flake = function(flags, scriptDir, positional)
   end
   out[#out + 1] = string.format("%-9s %s", "lock", Lock.describe(status))
   writeOut(table.concat(out, "\n"), flags)
+  return 0
 end
 
 commands.lock = function(flags, scriptDir, positional)
@@ -375,6 +600,7 @@ commands.lock = function(flags, scriptDir, positional)
   local n = 0
   for _ in pairs(entry.inputs or {}) do n = n + 1 end
   writeOut(string.format("%s: %s (%d input%s)", Lock.FILE, action, n, n == 1 and "" or "s"), flags)
+  return 0
 end
 
 commands.options = function(flags, scriptDir, positional)
@@ -407,7 +633,7 @@ commands.options = function(flags, scriptDir, positional)
 
   if flags.json then
     writeOut(Json.encode(rows, { indent = 2 }), flags)
-    return
+    return 0
   end
   local out = { string.format("%-40s %-24s %-12s %s", "option", "type", "default", "declared in") }
   for _, r in ipairs(rows) do
@@ -419,6 +645,7 @@ commands.options = function(flags, scriptDir, positional)
     end
   end
   writeOut(table.concat(out, "\n"), flags)
+  return 0
 end
 
 commands.hosts = function(flags, scriptDir, positional)
@@ -428,7 +655,7 @@ commands.hosts = function(flags, scriptDir, positional)
   local entry = Modules.loadEntry(root, entryName)
   if flags.json then
     writeOut(Json.encode(entry.hosts, { indent = 2 }), flags)
-    return
+    return 0
   end
   local out = {}
   for _, name in ipairs(U.sortedKeys(entry.hosts)) do
@@ -436,10 +663,12 @@ commands.hosts = function(flags, scriptDir, positional)
     out[#out + 1] = string.format("%-16s %s%s", name, entry.hosts[name], mark)
   end
   writeOut(table.concat(out, "\n"), flags)
+  return 0
 end
 
 commands.version = function(flags)
   writeOut("arch-lua " .. VERSION, flags)
+  return 0
 end
 
 --- Run the CLI. Returns the process exit code.
@@ -459,14 +688,14 @@ function M.main(argv, scriptDir)
     return 2
   end
 
-  local ok, err = pcall(handler, flags, scriptDir, positional)
+  local ok, result = pcall(handler, flags, scriptDir, positional)
   if not ok then
-    local msg = tostring(err)
+    local msg = tostring(result)
     if not msg:match("^arch%-lua:") then msg = "arch-lua: " .. msg end
     io.stderr:write(msg .. "\n")
     return 1
   end
-  return 0
+  return tonumber(result) or 0
 end
 
 return M

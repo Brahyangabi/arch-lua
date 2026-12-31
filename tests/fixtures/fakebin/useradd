@@ -1,0 +1,31 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "useradd $*" >> "$STATE/log"
+mkdir -p "$ROOT/etc"
+touch "$ROOT/etc/passwd" "$ROOT/etc/group"
+name=""; shell="/bin/bash"; comment=""; groups=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -m|-r) shift ;;
+    -s) shell="$2"; shift 2 ;;
+    -c) comment="$2"; shift 2 ;;
+    -G) groups="$2"; shift 2 ;;
+    *) name="$1"; shift ;;
+  esac
+done
+grep -q "^${name}:" "$ROOT/etc/passwd" && exit 9
+uid=$(( 1000 + $(wc -l < "$ROOT/etc/passwd") ))
+# every account gets a private group, like useradd's default USERGROUPS_ENAB
+if ! grep -q "^${name}:" "$ROOT/etc/group"; then
+  gid=$(( 1000 + $(wc -l < "$ROOT/etc/group") ))
+  printf '%s:x:%s:\n' "$name" "$gid" >> "$ROOT/etc/group"
+else
+  gid=$(awk -F: -v n="$name" '$1==n {print $3}' "$ROOT/etc/group")
+fi
+printf '%s:x:%s:%s:%s:/home/%s:%s\n' "$name" "$uid" "$gid" "$comment" "$name" "$shell" >> "$ROOT/etc/passwd"
+for g in $(echo "$groups" | tr ',' ' '); do
+  awk -F: -v OFS=: -v u="$name" -v g="$g" \
+    '$1==g { if ($4=="") $4=u; else if (index(","$4",", ","u",")==0) $4=$4","u } {print}' \
+    "$ROOT/etc/group" > "$ROOT/etc/group.tmp" && mv "$ROOT/etc/group.tmp" "$ROOT/etc/group"
+done
+exit 0

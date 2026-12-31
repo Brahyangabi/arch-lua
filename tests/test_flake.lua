@@ -103,19 +103,19 @@ H.describe("flake/cli", function()
   end)
 
   H.it("an unknown host in the reference fails clearly", function()
-    local out, code = Helpers.cli("plan .#nope")
+    local out, code = Helpers.cliText("plan .#nope")
     H.eq(code, 1)
     H.contains(out, "unknown host 'nope'")
   end)
 
   H.it("conflicting host selections are refused", function()
-    local out, code = Helpers.cli("plan .#desktop --host laptop")
+    local out, code = Helpers.cliText("plan .#desktop --host laptop")
     H.eq(code, 1)
     H.contains(out, "two different hosts")
   end)
 
   H.it("flake reports default, hosts, inputs and lock state", function()
-    local out, code = Helpers.cli("flake")
+    local out, code = Helpers.cliText("flake")
     H.eq(code, 0)
     H.contains(out, "flake-or-init.lua")
     H.contains(out, "default")
@@ -125,7 +125,7 @@ H.describe("flake/cli", function()
   end)
 
   H.it("lock writes and is idempotent", function()
-    local out, code = Helpers.cli("lock")
+    local out, code = Helpers.cliText("lock")
     H.eq(code, 0)
     H.contains(out, "unchanged")
   end)
@@ -145,12 +145,12 @@ return {
 }
 ]]
     Helpers.withRepo(files, function(root)
-      local out1, code1 = Helpers.cli("check", root)
+      local out1, code1 = Helpers.cliText("check", root)
       H.eq(code1, 0) -- a missing lock warns, it does not block
       H.contains(out1, "is missing")
       -- once locked, plan is clean
-      Helpers.cli("lock", root)
-      local out2, code2 = Helpers.cli("check", root)
+      Helpers.cliText("lock", root)
+      local out2, code2 = Helpers.cliText("check", root)
       H.eq(code2, 0)
       H.ok(not out2:find("stale", 1, true), "no stale warning after locking")
 
@@ -164,7 +164,7 @@ return {
 }
 ]])
       f:close()
-      local out3 = Helpers.cli("check", root)
+      local out3 = Helpers.cliText("check", root)
       H.contains(out3, "is stale")
       H.contains(out3, "arch-lua lock")
       H.ok(#out1 > 0, "first run should print something")

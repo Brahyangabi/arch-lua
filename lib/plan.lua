@@ -166,9 +166,23 @@ function M.build(config, opts)
   local users = config.users or {}
   local systemd = config.systemd or {}
 
+  local function setting(value, fallback, what)
+    if value == nil then return fallback end
+    if type(value) ~= "string" or value == "" then
+      fail("config.archLua.%s must be a non-empty string", what)
+    end
+    return value
+  end
+
   local manifest = {
     schema = 1,
     host = archLua.hostName,
+    settings = {
+      stateDir = setting(archLua.stateDir, "/var/lib/arch-lua", "stateDir"),
+      runDir = setting(archLua.runDir, "/run/arch-lua", "runDir"),
+      aurHelper = setting(archLua.aurHelper, "paru", "aurHelper"),
+      keep = archLua.keepPackages or {},
+    },
     packages = buildPackages(archLua),
     files = buildFiles(config.files, "config.files"),
     users = {
@@ -186,6 +200,8 @@ function M.build(config, opts)
 end
 
 --- Human readable rendering of a manifest, for `arch-lua plan`.
+-- opts.plan = a reconcile plan (adds a "changes" section)
+-- opts.applied = true when this is a record of something that already happened
 function M.render(result, opts)
   opts = opts or {}
   local m = result.manifest
@@ -223,7 +239,13 @@ function M.render(result, opts)
   if #m.packages.aur > 0 then
     listLine("aur", m.packages.aur)
   end
-  line("  %-11s %s", "prune", m.packages.prune and "yes (undeclared packages removed)" or "no (additive)")
+  local prune = m.packages.prune
+  if opts.prune ~= nil then prune = opts.prune end
+  local pruneText = prune and "yes (undeclared packages removed)" or "no (additive)"
+  if m.packages.prune and opts.prune == false then
+    pruneText = "no (additive: --no-remove for this run)"
+  end
+  line("  %-11s %s", "prune", pruneText)
 
   line("")
   if #m.files == 0 then
@@ -255,10 +277,29 @@ function M.render(result, opts)
   if #svcNames > 0 then listLine("", svcNames) end
   if #userSvc > 0 then listLine("", userSvc) end
 
+  if opts.plan then
+    line("")
+    local actions = opts.plan.actions or {}
+    if #actions == 0 then
+      line("  %-11s none -- the system already matches this profile", "changes")
+    else
+      line("  %-11s %d pending", "changes", #actions)
+      for _, action in ipairs(actions) do
+        line("    + %s", require("lib.reconcile").describe(action))
+      end
+    end
+  end
+
   line("")
   line("  manifest    sha256:%s", result.hash)
   line("")
-  line("  (dry run: nothing was installed, written or reloaded)")
+  if opts.note then
+    line("  %s", opts.note)
+  elseif opts.applied then
+    line("  (applied)")
+  else
+    line("  (dry run: nothing was installed, written or reloaded)")
+  end
   return table.concat(out, "\n")
 end
 

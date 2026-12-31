@@ -6,8 +6,11 @@ Done so far:
   assertions, cycle detection, desired-state manifest.
 - **Milestone 1.5 — bootstrap**: `arch-lua init`, flake-style `path#host`
   selection, `arch-lua.lock` with per-input digests, `arch-lua flake`/`lock`.
+- **Milestone 2 — reconciler**: `arch-lua apply` converges packages, `/etc`
+  files, accounts and units; generations, backups, locking, `--root-dir`
+  rehearsal and a test suite that runs it all against fake tools.
 
-Next is the reconciler, which is where the interesting failure modes live.
+Next is rollback, which is the first place the recorded generations pay off.
 Decisions below were made up front so later steps do not relitigate them.
 
 ## Decisions already taken
@@ -19,33 +22,51 @@ Decisions below were made up front so later steps do not relitigate them.
 | Rollback | **Owned state only**: pre-overwrite backups plus the recorded package list and versions. No btrfs/zfs assumption and no bootloader entries. A snapshot backend may be added behind an interface; it must never be required. |
 | Runtime | Lua 5.4, stdlib only. JSON and SHA-256 in-tree. No luarocks at runtime. |
 
-## Milestone 2 — the reconciler (`apply`)
+## Milestone 2 — the reconciler (`apply`) — done
 
-- `lib/backends/pacman.lua`: `plan(current, desired)` → actions; `apply(actions)`.
-  Full `pacman -Syu` first (never a partial upgrade), `--needed` for installs,
-  `--print-format` for dry runs.
-- `lib/backends/files.lua`: write with a `.arch-lua-tmp` + atomic rename, mode and
-  ownership, `backup` to `/var/lib/arch-lua/backups/<gen>/<path>` before the first
-  overwrite, drift detection (hash differs from the last applied manifest → warn,
-  back up, overwrite).
-- `lib/backends/users.lua`: `useradd`/`usermod`/`groupadd` from the desired state,
-  with the mutable-users rule: never touch a password hash unless one is declared.
-- `lib/backends/systemd.lua`: enable/disable units, `daemon-reload`, restart only
-  what changed.
-- Locking: `flock` on `/run/arch-lua/lock`; refuse to run twice.
-- Activation order: preflight → plan → confirm → packages → files → users →
-  services → reload → write generation + manifest.
-- `--dry-run`, `--json`, `--yes`, `--no-remove`.
+What shipped, as built (see `docs/apply.md` for the reasoning):
 
-## Milestone 3 — generations and rollback
+- `lib/tools.lua` — the single fork point for the filesystem, subprocesses and
+  warnings. `--root-dir` moves the filesystem, `ARCH_LUA_TOOLPATH` moves the
+  binaries; nothing else in the backend code knows about either.
+- `lib/backends/pacman.lua` — `-Syu` first and only when needed, `-S --needed
+  --noconfirm`, AUR through `archLua.aurHelper` (reported as `available`, not
+  silently assumed), `-Rns` only under `prune` and never for `keepPackages`.
+- `lib/backends/files.lua` — SHA-256 per file, pre-overwrite backup to
+  `/var/lib/arch-lua/backups/<gen>/<path>`, mode/owner as separate actions,
+  removal only for files whose content is still the one we wrote.
+- `lib/backends/users.lua` — `groupadd`/`useradd`/`usermod` for groups, shell and
+  supplementary groups; passwords are a `blocked` action until secrets exist.
+- `lib/backends/systemd.lua` — `is-enabled` detection, `daemon-reload`, then
+  enable/disable, with `--root=DIR` when not the live root.
+- `lib/reconcile.lua` — detect → plan → sort by priority → execute, one action
+  log for every backend.
+- `lib/apply.lua` — `mkdir` lock with pid + stale detection (`kill -0` and
+  `ps -p`), baseline from the last *complete* generation, generation written
+  whether or not every action succeeded.
+- CLI: `plan`, `apply`, `generations`, plus `--dry-run`, `--yes`, `--no-remove`,
+  `--no-upgrade`, `--root-dir`, `--verbose`, `--diff`.
+- Tests: `tests/test_apply.lua` (21 checks) against stateful fake tools in
+  `tests/fixtures/fakebin/`, so idempotence is verified rather than assumed.
 
-- `/var/lib/arch-lua/generations/NNNN.json`: the applied manifest, the action log,
-  and package versions from `pacman -Q`.
+Deviations from the plan above, and why: `--print-format` was dropped in favour
+of diffing `pacman -Qqen`/`-Qqem` (one query, no version-format parsing);
+`flock` was replaced by an atomic `mkdir` + pid file, which is portable across
+the `io.popen` boundary and survives the process being killed; atomic
+`.arch-lua-tmp` + rename is still to do (a failed write leaves the old file
+intact today only because writes happen after the backup).
+
+## Milestone 3 — rollback
+
+- ✅ `/var/lib/arch-lua/generations/NNNN.json`: the applied manifest, the action
+  log, and package versions from `pacman -Q`.
+- ✅ `arch-lua generations`.
 - `arch-lua rollback [N]`: restore files from that generation's backups, reinstall
   the recorded versions from `/var/cache/pacman/pkg` when still present, otherwise
   say exactly which packages cannot go back (never silently half-roll-back).
-- `arch-lua generations`, `arch-lua gc`.
+- `arch-lua gc`: forget generations past a retention count, with their backups.
 - `diff`: desired manifest vs the last applied one, per file and per package.
+- `arch-lua apply --atomically`: write to `.arch-lua-tmp` and rename per file.
 
 ## Milestone 4 — the rest of the surface
 

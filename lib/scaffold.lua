@@ -185,6 +185,21 @@ return {
         default = "/var/lib/arch-lua",
         description = "Where generations and backups live on the target machine.",
       },
+      runDir = {
+        type = types.path,
+        default = "/run/arch-lua",
+        description = "Ephemeral lock and staging area used during apply.",
+      },
+      aurHelper = {
+        type = types.str,
+        default = "paru",
+        description = "Command used to build archLua.aurPackages (paru, yay, ...).",
+      },
+      keepPackages = {
+        type = types.listOf(types.package),
+        default = {},
+        description = "Packages never removed, even when prune is on.",
+      },
       generationLimit = {
         type = types.int,
         default = 10,

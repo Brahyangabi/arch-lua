@@ -1,0 +1,14 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "systemctl $*" >> "$STATE/log"
+mkdir -p "$STATE"; touch "$STATE/enabled"
+case "$1" in --root=*) shift ;; esac
+case "$1" in
+  is-enabled) if grep -qx "$2" "$STATE/enabled"; then echo enabled; exit 0; fi
+              echo disabled; exit 1 ;;
+  enable)  grep -qx "$2" "$STATE/enabled" || printf '%s\n' "$2" >> "$STATE/enabled"; exit 0 ;;
+  disable) grep -vx "$2" "$STATE/enabled" > "$STATE/tmp" || true
+           mv "$STATE/tmp" "$STATE/enabled"; exit 0 ;;
+  daemon-reload) exit 0 ;;
+esac
+exit 0

@@ -1,0 +1,28 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "pacman $*" >> "$STATE/log"
+mkdir -p "$STATE"
+touch "$STATE/explicit" "$STATE/foreign" "$STATE/versions"
+case "$1" in
+  -Qqen) cat "$STATE/explicit"; exit 0 ;;
+  -Qqem) cat "$STATE/foreign"; exit 0 ;;
+  -Q)    cat "$STATE/versions"; exit 0 ;;
+  -Syu)  exit 0 ;;
+  -S)
+    shift
+    for a in "$@"; do
+      case "$a" in --*) continue ;; esac
+      grep -qx "$a" "$STATE/explicit" || printf '%s\n' "$a" >> "$STATE/explicit"
+      printf '%s 1.0-1\n' "$a" >> "$STATE/versions"
+    done
+    exit 0 ;;
+  -Rns)
+    shift
+    for a in "$@"; do
+      case "$a" in --*) continue ;; esac
+      grep -vx "$a" "$STATE/explicit" > "$STATE/tmp" || true
+      mv "$STATE/tmp" "$STATE/explicit"
+    done
+    exit 0 ;;
+esac
+exit 1

@@ -1,0 +1,21 @@
+#!/bin/sh
+. "$(dirname "$0")/state.env"
+echo "usermod $*" >> "$STATE/log"
+mkdir -p "$ROOT/etc"
+touch "$ROOT/etc/passwd" "$ROOT/etc/group"
+case "$1" in
+  -aG) groups="$2"; name="$3" ;;
+  -G)  groups="$2"; name="$3" ;;
+  -s)  shell="$2"; name="$3"
+       awk -F: -v OFS=: -v u="$name" -v s="$shell" \
+         '$1==u { $7=s } {print}' "$ROOT/etc/passwd" > "$ROOT/etc/passwd.tmp" \
+         && mv "$ROOT/etc/passwd.tmp" "$ROOT/etc/passwd"
+       exit 0 ;;
+  *) exit 1 ;;
+esac
+for g in $(echo "$groups" | tr ',' ' '); do
+  awk -F: -v OFS=: -v u="$name" -v g="$g" \
+    '$1==g { if ($4=="") $4=u; else if (index(","$4",", ","u",")==0) $4=$4","u } {print}' \
+    "$ROOT/etc/group" > "$ROOT/etc/group.tmp" && mv "$ROOT/etc/group.tmp" "$ROOT/etc/group"
+done
+exit 0

@@ -1,0 +1,180 @@
+-- lib/backends/pacman.lua -- packages.
+--
+-- Rules this backend refuses to break:
+--   * never a partial upgrade: a sync (`pacman -Syu`) runs before anything is
+--     installed or removed, and can be skipped only explicitly (`--no-upgrade`)
+--   * installs always use `--needed`, so re-running is free
+--   * removals only happen with archLua.prune = true (opt-in), never touch
+--     archLua.keepPackages, and run last in the transaction
+--   * AUR builds are flagged as unsandboxed, not hidden
+
+local Tools = require("lib.tools")
+
+local M = {}
+
+M.name = "pacman"
+M.priority = 20
+
+local function parseList(out)
+  local set, list = {}, {}
+  for line in (out or ""):gmatch("[^\n]+") do
+    line = line:gsub("%s+$", "")
+    if line ~= "" then
+      if not set[line] then
+        set[line] = true
+        list[#list + 1] = line
+      end
+    end
+  end
+  table.sort(list)
+  return set, list
+end
+
+function M.detect(ctx)
+  local state = {
+    available = false,
+    explicit = {}, explicitList = {},
+    foreign = {}, foreignList = {},
+  }
+  local ok, out = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Qqen" }))
+  if not ok then
+    state.reason = "pacman -Qqen failed (is this an Arch system?)"
+    return state
+  end
+  state.available = true
+  state.explicit, state.explicitList = parseList(out)
+  local okForeign, outForeign = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Qqem" }))
+  if okForeign then state.foreign, state.foreignList = parseList(outForeign) end
+  return state
+end
+
+function M.plan(ctx, manifest, state, opts)
+  opts = opts or {}
+  local actions = {}
+
+  if not state.available then
+    Tools.warn(ctx, "package state unknown (%s); package changes are not planned",
+      tostring(state.reason))
+    return actions
+  end
+
+  local desired, desiredCount = {}, 0
+  for _, p in ipairs(manifest.packages.explicit) do
+    desired[p] = true
+    desiredCount = desiredCount + 1
+  end
+
+  local missing = {}
+  for _, p in ipairs(manifest.packages.explicit) do
+    if not state.explicit[p] and not state.foreign[p] then missing[#missing + 1] = p end
+  end
+
+  local missingAur = {}
+  for _, p in ipairs(manifest.packages.aur) do
+    if not state.foreign[p] and not state.explicit[p] then missingAur[#missingAur + 1] = p end
+  end
+
+  local extra = {}
+  if manifest.packages.prune and not opts.noRemove then
+    local keep = {}
+    for _, p in ipairs(manifest.settings.keep or {}) do keep[p] = true end
+    for _, p in ipairs(state.explicitList) do
+      if not desired[p] and not keep[p] then extra[#extra + 1] = p end
+    end
+    for _, p in ipairs(state.foreignList or {}) do
+      if not desired[p] and not keep[p] then extra[#extra + 1] = p end
+    end
+    table.sort(extra)
+  end
+
+  local willChange = #missing + #missingAur + #extra > 0
+  if willChange and not opts.noUpgrade then
+    actions[#actions + 1] = {
+      backend = "pacman", op = "sync", priority = 10,
+      command = "pacman -Syu --noconfirm",
+    }
+  end
+  if #missing > 0 then
+    actions[#actions + 1] = {
+      backend = "pacman", op = "install", priority = 20,
+      packages = missing, command = "pacman -S --needed --noconfirm",
+    }
+  end
+  if #missingAur > 0 then
+    local helper = manifest.settings.aurHelper or "paru"
+    local okHelper, helperPath = Tools.query(ctx, Tools.prefix(ctx, "command -v " .. helper))
+    local present = okHelper and (helperPath or ""):gsub("%s+$", "") ~= ""
+    actions[#actions + 1] = {
+      backend = "pacman", op = "aur", priority = 25,
+      packages = missingAur, helper = helper, available = present,
+      command = helper .. " -S --needed --noconfirm",
+    }
+  end
+  if #extra > 0 then
+    actions[#actions + 1] = {
+      backend = "pacman", op = "remove", priority = 90,
+      packages = extra, command = "pacman -Rns --noconfirm",
+    }
+  end
+
+  if desiredCount == 0 and manifest.packages.prune then
+    Tools.warn(ctx, "archLua.packages is empty and prune is on: every explicit package would be removed")
+  end
+
+  return actions
+end
+
+local function withPackages(base, packages)
+  local args = {}
+  for i, a in ipairs(base) do args[i] = a end
+  for _, p in ipairs(packages) do args[#args + 1] = p end
+  return args
+end
+
+function M.apply(ctx, action, opts)
+  opts = opts or {}
+  if action.op == "sync" then
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", { "-Syu", "--noconfirm" }))
+    if not ok then return false, "pacman -Syu failed: " .. (out or "") end
+    return true, "system upgraded (pacman -Syu)"
+  elseif action.op == "install" then
+    local args = withPackages({ "-S", "--needed", "--noconfirm" }, action.packages)
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", args))
+    if not ok then return false, "install failed: " .. (out or "") end
+    return true, "installed " .. #action.packages .. " package(s)"
+  elseif action.op == "remove" then
+    if not opts.allowRemove then
+      return false, "refusing to remove packages without prune enabled"
+    end
+    local args = withPackages({ "-Rns", "--noconfirm" }, action.packages)
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", args))
+    if not ok then return false, "remove failed: " .. (out or "") end
+    return true, "removed " .. #action.packages .. " package(s)"
+  elseif action.op == "aur" then
+    if not action.available then
+      return false, string.format(
+        "%s is not installed, cannot build AUR packages: %s",
+        action.helper, table.concat(action.packages, ", "))
+    end
+    local args = withPackages({ "-S", "--needed", "--noconfirm" }, action.packages)
+    local ok, out = Tools.run(ctx, Tools.command(ctx, action.helper, args))
+    if not ok then return false, "AUR install failed: " .. (out or "") end
+    return true, "built " .. #action.packages .. " AUR package(s)"
+  end
+  return false, "unknown pacman action: " .. tostring(action.op)
+end
+
+--- Package versions, recorded into each generation so a rollback has something
+-- to aim at. Best effort: absent when pacman is absent.
+function M.versions(ctx)
+  local ok, out = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Q" }))
+  if not ok then return nil end
+  local versions = {}
+  for line in out:gmatch("[^\n]+") do
+    local name, version = line:match("^(%S+)%s+(%S+)$")
+    if name then versions[name] = version end
+  end
+  return versions
+end
+
+return M

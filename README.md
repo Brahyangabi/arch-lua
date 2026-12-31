@@ -4,10 +4,11 @@ Declarative Arch Linux, in Lua — the *evaluation model* of NixOS without prete
 to have its guarantees.
 
 Milestones so far: the **evaluator** (modules, options, types, merging,
-priorities, `mkIf`, assertions, cycle detection, desired-state manifest) and
-**bootstrap** (`arch-lua init`, flake-style `path#host` selection, `arch-lua.lock`).
-Nothing on the system is installed, written or reloaded yet — the reconciler
-comes next.
+priorities, `mkIf`, assertions, cycle detection, desired-state manifest),
+**bootstrap** (`arch-lua init`, flake-style `path#host` selection,
+`arch-lua.lock`) and the **reconciler** — `arch-lua apply` really installs
+packages, writes `/etc`, creates accounts, enables units, and records every run
+as a generation you can inspect. `plan` is the dry run of the same code path.
 
 ```
 $ ./bin/arch-lua plan
@@ -33,10 +34,24 @@ arch-lua plan -- host desktop
               fstrim.timer
               swaybg
 
+  changes     9 pending
+    + upgrade system (pacman -Syu)
+    + install 28 package(s): base, fd, git, grim, ... (24 more)
+    + add group wheel
+    + add user brahyan
+    + create /etc/sway/config (1.4 KiB)
+    + create /etc/sway/host-extra.conf (79 B)
+    + create /etc/vconsole.conf (37 B)
+    + systemd daemon-reload
+    + enable unit fstrim.timer
+
   manifest    sha256:e471ef7545c9227f534ded7dae73792dd764d96e4db7a04e5e77575522d8f6ac
 
   (dry run: nothing was installed, written or reloaded)
 ```
+
+The `changes` block is the whole point: it is computed by diffing the manifest
+against the machine, and `apply` executes exactly that list.
 
 ## Start a profile from nothing
 
@@ -70,7 +85,9 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | command | what it does |
 |---|---|
 | `init [DIR]` | generate a working profile (dry run elsewhere; writes only in DIR) |
-| `plan` | render the desired-state manifest (dry run; the default) |
+| `plan` | render the desired-state manifest and the changes it implies (never touches anything) |
+| `apply` | converge the machine: packages, files, users, units; records a generation |
+| `generations [--json]` | list what each apply did |
 | `eval` | print the fully resolved config as JSON |
 | `eval --defs` | also show which module defined which option, and at what priority |
 | `check` | evaluate and report assertions / warnings |
@@ -80,7 +97,48 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `hosts` | list hosts from `flake-or-init.lua` |
 | `version` | print the version |
 
-Flags: `--host NAME`, `--repo DIR`, `--entry FILE`, `--json`, `--out FILE`.
+Flags: `--host NAME`, `--repo DIR`, `--entry FILE`, `--json`, `--out FILE`,
+`--diff`, `--dry-run`, `--yes`, `--no-remove`, `--no-upgrade`, `--root-dir DIR`,
+`--verbose`.
+
+## Applying
+
+```
+arch-lua plan                      # what would change (exit 0, no side effects)
+sudo arch-lua apply                # print the changes, ask, then converge
+sudo arch-lua apply --yes          # no prompt (scripts, first boot)
+sudo arch-lua apply --dry-run      # evaluate + plan as root, change nothing
+arch-lua apply --root-dir /mnt/x   # rehearse into a directory, no root needed
+```
+
+`apply` is built to be trustworthy when it is wrong:
+
+- **The plan is printed first**, and `--yes` is the only way to skip the prompt.
+  A dry run never takes the lock and never writes.
+- **One lock**, `$runDir/lock`, taken with `mkdir`. A second apply refuses to
+  start while a live pid holds it; a lock whose pid is gone is broken with a
+  note. `kill -0` alone is not trusted — it fails with EPERM for root's
+  processes, which is exactly the case that matters.
+- **Back up before overwrite.** Every `/etc` file is copied to
+  `/var/lib/arch-lua/backups/<generation><path>` before it is replaced or
+  removed, so the previous content is always on disk.
+- **Additive by default.** Packages are installed, never removed, unless
+  `archLua.prune = true` or `--prune`; `--no-remove` wins over both for one run,
+  and `archLua.keepPackages` is never touched.
+- **Hand edits are respected, once.** If a file that is no longer declared was
+  edited by you, it is left alone and reported, not deleted.
+- **Failures do not stop the world.** Each action is independent and recorded
+  with its result; the generation is marked `complete: false` when anything
+  failed, and incomplete generations are never used as the baseline for the
+  next diff.
+- **A generation is written either way** to
+  `/var/lib/arch-lua/generations/NNNN.json`: the actions and their messages,
+  which files were backed up, the package versions as `pacman -Q` reports them,
+  and the full manifest. `arch-lua generations` lists them.
+
+`apply --root-dir DIR` points the same code at a directory instead of `/`, which
+is how the test suite exercises it without root, and how you can rehearse a
+laptop profile from a rescue system. See `docs/apply.md`.
 
 ### Flake-style selection
 
@@ -206,14 +264,18 @@ modules/base.lua      option surface + baseline (packages, files, users, systemd
 modules/sway.lua      compositor module
 modules/files/        templates, loaded with lib.load()
 lib/                  the engine (options, types, merge, eval, plan, json, sha256,
-                      scaffold, flakeref, lock)
+                      scaffold, flakeref, lock, tools, reconcile, apply,
+                      generations)
+lib/backends/         pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 150 checks, no framework
+tests/                plain-Lua tests: 171 checks, no framework
+tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 
-`/etc/arch-lua/` (bootstrap), `/var/lib/arch-lua/` (generations, backups) and
-`/run/arch-lua/` (lock, staging plan) are the reconciler's territory and are not
-touched yet — see `docs/roadmap.md`.
+`/var/lib/arch-lua/` (generations, backups) and `/run/arch-lua/` (lock) are the
+reconciler's territory; `/etc/arch-lua/` stays reserved for a future
+`active.lua`/`manifest.json` pair so a machine can boot its profile without the
+git checkout.
 
 ## Tests
 
@@ -228,11 +290,12 @@ Being explicit, because "NixOS on Arch" is mostly a promise about guarantees:
 | NixOS | here |
 |---|---|
 | Declarative modules, options, types, priorities | **yes**, faithfully |
-| Generations + rollback | **planned**: desired-state snapshots, pre-overwrite `/etc` backups, recorded package versions. Not atomic; no bootloader entries, no kernel switch |
+| Generations | **yes**: a JSON record per apply — actions, backups, versions, manifest. Not atomic; no bootloader entries, no kernel switch |
+| Rollback | **planned**: the data is recorded (backups + versions), the command that replays it is milestone 3 |
 | Reproducibility | **no**: Arch is rolling and pacman is not content-addressed. Best effort is a version lock plus the Arch Linux Archive |
 | Purity / hermetic builds | **no**: AUR `makepkg` runs unsandboxed |
 | Atomic filesystem snapshots | **no**: no btrfs/zfs assumption. Rollback restores files and reinstalls recorded versions from the pacman cache when available |
 
-Read `docs/architecture.md` for how evaluation works, `docs/flake.md` for the
-flake mapping and its honest limits, and `docs/roadmap.md` for what gets built
-next.
+Read `docs/architecture.md` for how evaluation and reconciliation work,
+`docs/apply.md` for the transaction and its backends, `docs/flake.md` for the
+flake mapping and its honest limits, and `docs/roadmap.md` for what is next.
