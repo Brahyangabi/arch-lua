@@ -36,8 +36,8 @@ end
 
 local function parseList(out)
   local set, list = {}, {}
-  for line in (out or ""):gmatch("[^\n]+") do
-    line = line:gsub("%s+$", "")
+  for raw in (out or ""):gmatch("[^\n]+") do
+    local line = raw:gsub("%s+$", "")
     if line ~= "" then
       if not set[line] then
         set[line] = true

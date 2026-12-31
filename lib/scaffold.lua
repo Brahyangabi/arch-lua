@@ -93,8 +93,9 @@ local function runLines(cmd)
   local ok = pipe:close()
   if not ok then return nil end
   local lines = {}
-  for line in out:gmatch("[^\n]+") do
-    line = line:gsub("%s+$", ""):gsub("^%s+", "")
+  for raw in out:gmatch("[^\n]+") do
+    -- never assign to a loop variable: some Lua 5.4 builds make them const
+    local line = raw:gsub("%s+$", ""):gsub("^%s+", "")
     if line ~= "" then lines[#lines + 1] = line end
   end
   return lines

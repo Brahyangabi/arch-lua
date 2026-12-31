@@ -75,7 +75,9 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 
 ## Requirements
 
-- Lua 5.4 (`pacman -S lua` on Arch, `lua5.4` on Debian)
+- Lua 5.4 **or** 5.5 (`pacman -S lua` on Arch now gives 5.5; `lua5.4` on Debian).
+  Both are tested: 5.5 makes `for` control variables read-only, so the code never
+  assigns to a loop variable (there is a source-scanning test for it)
 - nothing else. No luarocks, no vendored libraries: JSON and SHA-256 are in-tree,
   because a config tool that needs a package manager to install itself is not a
   config tool you want in your boot path.
@@ -286,7 +288,12 @@ git checkout.
 
 ```
 make test          # or: lua tests/run.lua
+make test LUA=lua5.4    # both supported versions
 ```
+
+175 checks, no framework, no luarocks. The reconciler tests drive the real CLI
+against a fake root and fake tools, so `apply` is exercised end to end without
+root and without pacman.
 
 ## What this cannot do
 
