@@ -16,6 +16,28 @@ H.describe("cli", function()
     H.ok(#m.files >= 3, "expected at least 3 managed files")
   end)
 
+  H.it("works when PWD is gone, which is what sudo does to it", function()
+    -- sudo's env_reset drops PWD; the cwd must come from the kernel, not the
+    -- environment, or every path becomes relative
+    local dir = os.tmpname() .. "-cfg"
+    os.execute("cp -r " .. quote(H.REPO .. "/examples/cachyos-niri") .. " " .. quote(dir))
+    local cmd = string.format("cd %s && env -u PWD %s %s plan 2>&1",
+      quote(dir), quote(H.LUA), quote(H.REPO .. "/bin/arch-lua"))
+    local pipe = assert(io.popen(cmd))
+    local out = pipe:read("a")
+    local ok = pipe:close()
+    os.execute("rm -rf " .. quote(dir))
+    H.ok(ok, "exit status")
+    H.contains(out, "arch-lua plan -- host cachyos")
+    H.ok(not out:find("/hosts/cachyos.lua", 1, true), "no root-relative path")
+  end)
+
+  H.it("says which directory a --repo points at when it has no entry file", function()
+    local out, code = Helpers.cliText("plan --repo " .. quote("/nonexistent-profile"))
+    H.eq(code, 1)
+    H.contains(out, "no flake-or-init.lua in /nonexistent-profile (from --repo)")
+  end)
+
   H.it("runs through a symlink, and says so if the code is not there", function()
     local dir = os.tmpname() .. "-bin"
     os.execute("mkdir -p " .. quote(dir))

@@ -116,8 +116,23 @@ local function fileExists(p)
   return false
 end
 
+--- The working directory, always absolute.
+--
+-- `$PWD` is the cheap answer, but it is not always there: `sudo` drops it
+-- (env_reset), as do some service managers. Falling back to "." then makes
+-- every path relative, and a relative root turns "hosts/cachyos.lua" into
+-- "/hosts/cachyos.lua" one layer down. Ask the kernel instead of guessing.
 local function cwd()
-  return os.getenv("PWD") or "."
+  local env = os.getenv("PWD")
+  if env and env ~= "" and env:sub(1, 1) == "/" then return env end
+  local pipe = io.popen("pwd -P 2>/dev/null")
+  if pipe then
+    local out = pipe:read("a") or ""
+    pipe:close()
+    out = out:gsub("%s+$", "")
+    if out:sub(1, 1) == "/" then return out end
+  end
+  return env ~= nil and env ~= "" and env or "/"
 end
 
 --- Locate the config repo: flake reference, --repo, $ARCH_LUA_REPO, then walk
@@ -131,15 +146,23 @@ local function resolveRoot(flags, entryName, scriptDir, ref)
     return root
   end
   if flags.repo then
-    return U.absPath(cwd(), flags.repo)
+    local root = U.absPath(cwd(), flags.repo)
+    if not fileExists(root .. "/" .. entryName) then
+      error(string.format("arch-lua: no %s in %s (from --repo)", entryName, root), 0)
+    end
+    return root
   end
   local env = os.getenv("ARCH_LUA_REPO")
   if env and env ~= "" then
-    return U.absPath(cwd(), env)
+    local root = U.absPath(cwd(), env)
+    if not fileExists(root .. "/" .. entryName) then
+      error(string.format("arch-lua: no %s in %s (from ARCH_LUA_REPO)", entryName, root), 0)
+    end
+    return root
   end
   local dir = U.normalizePath(cwd())
   while true do
-    if fileExists(dir .. "/" .. entryName) then return dir end
+    if fileExists(dir .. "/" .. entryName) then return U.absPath(cwd(), dir) end
     local parent = dir:match("^(.*)/[^/]*$")
     if not parent or parent == "" or parent == dir then break end
     dir = parent

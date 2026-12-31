@@ -129,7 +129,11 @@ local function resolveImport(root, fromAbs, spec)
           parts[#parts + 1] = seg
         end
       end
-      return "/" .. table.concat(parts, "/")
+      -- keep the shape of the candidate: a relative root must not become a
+      -- path under the filesystem root
+      local joined = table.concat(parts, "/")
+      if cand:sub(1, 1) == "/" then return "/" .. joined end
+      return joined
     end
   end
   return nil, candidates
