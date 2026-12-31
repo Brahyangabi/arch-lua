@@ -207,6 +207,37 @@ H.describe("apply/files", function()
     end)
   end)
 
+  H.it("explains a conflict that stops the upgrade, not just the install", function()
+    -- -Syu can hit the same unowned files, and it runs before --no-upgrade matters
+    sandbox(profile([[
+  config = { archLua = { hostName = "t", packages = { "pnpm" } } },
+]]), function(env)
+      local f = assert(io.open(env.tools.stateDir .. "/conflict-sync", "w"))
+      f:write("/usr/bin/npm\n")
+      f:close()
+
+      local out, code = env.cli("apply --yes")
+      H.eq(code, 1, "the transaction failed")
+      H.contains(out, "upgrade failed: 1 file(s) already exist")
+      H.contains(out, "apply --overwrite '/usr/bin/npm*'")
+    end)
+
+    -- and the same flag gets the upgrade past it, in one run
+    sandbox(profile([[
+  config = { archLua = { hostName = "t", packages = { "pnpm" } } },
+]]), function(env)
+      local f = assert(io.open(env.tools.stateDir .. "/conflict-sync", "w"))
+      f:write("/usr/bin/npm\n")
+      f:close()
+
+      local out, code = env.cli("apply --yes --overwrite '/usr/bin/npm*'")
+      H.eq(code, 0)
+      H.ok(not out:find("upgrade failed", 1, true) and not out:find("install failed", 1, true),
+        "neither half failed")
+      H.contains(env.log(), "-Syu --noconfirm --overwrite /usr/bin/npm*")
+    end)
+  end)
+
   H.it("backs up the previous content before overwriting", function()
     sandbox(SIMPLE, function(env)
       env.write("/etc/thing.conf", "old=1\n")

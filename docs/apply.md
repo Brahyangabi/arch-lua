@@ -216,8 +216,9 @@ deliberate way past it:
 $ sudo arch-lua apply --overwrite '/usr/bin/pn*'
 ```
 
-`--overwrite` is passed straight to `pacman -S --overwrite`, so it takes a pacman
-glob and only applies to packages installed in that run. Removing the files is
+`--overwrite` is passed straight to pacman's `-S --overwrite`, and to the `-Syu`
+that runs before it — a conflict can stop either stage, and the report says
+which one failed. It takes a pacman glob, so quote it. Removing the files is
 equally fine and needs no flag; either way pacman then owns the paths, and a
 later run with no `--overwrite` sees them as installed rather than in the way.
 

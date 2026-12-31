@@ -21,7 +21,18 @@ case "$1" in
       mv "$STATE/tmp" "$STATE/deps"
     done
     exit 0 ;;
-  -Syu)  exit 0 ;;
+  -Syu)
+    if [ -f "$STATE/conflict-sync" ]; then
+      case " $* " in
+        *" --overwrite "*) rm -f "$STATE/conflict-sync" ;;
+        *)
+          echo "error: failed to commit transaction (conflicting files)"
+          sed 's/^/npm: /; s/$/ exists in filesystem/' "$STATE/conflict-sync"
+          echo "Errors occurred, no packages were upgraded."
+          exit 1 ;;
+      esac
+    fi
+    exit 0 ;;
   -Ssq)
     [ -f "$STATE/allpackages" ] || exit 1
     cat "$STATE/allpackages"

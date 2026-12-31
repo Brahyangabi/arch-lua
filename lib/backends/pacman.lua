@@ -254,7 +254,7 @@ end
 -- commit error listing "pkg: /path exists in filesystem". That usually means a
 -- stray install (npm -g, corepack enable, a curl | sh), so say what it means
 -- and how to get past it deliberately.
-local function conflictMessage(out)
+local function conflictMessage(out, verb)
   local paths, seen = {}, {}
   for path in out:gmatch(":%s*(/[^%s]+) exists in filesystem") do
     if not seen[path] then
@@ -264,10 +264,10 @@ local function conflictMessage(out)
   end
   if #paths == 0 then return nil end
   return string.format(
-    "install failed: %d file(s) already exist and no package owns them: %s\n" ..
+    "%s failed: %d file(s) already exist and no package owns them: %s\n" ..
     "  they come from an install outside pacman (npm -g, `corepack enable`, a script)\n" ..
     "  remove them, or let pacman take them over: apply --overwrite '%s'",
-    #paths, table.concat(paths, ", "), paths[1] .. "*")
+    verb or "install", #paths, table.concat(paths, ", "), paths[1] .. "*")
 end
 
 local function withPackages(base, packages)
@@ -280,8 +280,17 @@ end
 function M.apply(ctx, action, opts)
   opts = opts or {}
   if action.op == "sync" then
-    local ok, out = Tools.run(ctx, pacman(ctx, { "-Syu", "--noconfirm" }))
-    if not ok then return false, "pacman -Syu failed: " .. (out or "") end
+    local args = { "-Syu", "--noconfirm" }
+    if opts.overwrite then
+      args[#args + 1] = "--overwrite"
+      args[#args + 1] = opts.overwrite
+    end
+    local ok, out = Tools.run(ctx, pacman(ctx, args))
+    if not ok then
+      local explained = conflictMessage(out or "", "upgrade")
+      if explained then return false, explained end
+      return false, "pacman -Syu failed: " .. (out or "")
+    end
     return true, "system upgraded (pacman -Syu)"
   elseif action.op == "asexplicit" then
     local args = withPackages({ "-D", "--asexplicit", "--noconfirm" }, action.packages)
