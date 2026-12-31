@@ -94,9 +94,9 @@ Two things deliberately not declared here: things you build yourself from a
 directory in your home (a launcher, a script — that is not a package), and AUR
 entries you have not verified exist under those exact names.
 
-**Open question — noctalia.** It is listed in `archLua.packages` in
-`modules/niri.lua`, which is true for CachyOS (chaotic-aur is mirrored into
-pacman) and false for plain Arch, where it has to come from the AUR. If `pacman
--S noctalia` on this box would fail, move it to `aurPackages` under its real AUR
-name — and confirm that name first, since a wrong AUR name only fails at apply
-time.
+One assumption to keep in mind: this machine keeps **chaotic-aur** enabled, so
+`noctalia` is listed in `archLua.packages` in `modules/niri.lua` and arrives
+through pacman like any other package. On a box without that repo the same
+build has to come from the AUR, and the declaration would move to
+`aurPackages` — `check` cannot tell the difference, because it never asks a
+repo what it has.
