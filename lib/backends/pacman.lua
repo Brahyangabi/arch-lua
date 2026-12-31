@@ -130,6 +130,40 @@ function M.plan(ctx, manifest, state, opts)
   for _, p in ipairs(promoteAur) do promotes[#promotes + 1] = p end
   table.sort(promotes)
 
+  -- A profile that declares a repo and then builds from the AUR what that repo
+  -- already ships is doing the slow thing by accident. The synced database can
+  -- answer this without touching the network.
+  if state.available and #(manifest.packages.aur or {}) > 0
+     and #(manifest.repos or {}) > 0 then
+    local provided = {}
+    for _, repo in ipairs(manifest.repos) do
+      local ok, out = Tools.query(ctx, pacman(ctx, { "-Sl", repo.name }))
+      if ok then
+        for line in out:gmatch("[^\n]+") do
+          local name = line:match("^%S+%s+(%S+)")
+          if name then provided[name] = repo.name end
+        end
+      end
+    end
+    local moved = {}
+    for _, p in ipairs(manifest.packages.aur) do
+      if provided[p] then moved[#moved + 1] = p .. " [" .. provided[p] .. "]" end
+    end
+    if #moved > 0 then
+      table.sort(moved)
+      local shown = moved
+      if #shown > 4 then
+        shown = {}
+        for i = 1, 4 do shown[i] = moved[i] end
+        shown[#shown + 1] = string.format("... (%d more)", #moved - 4)
+      end
+      Tools.warn(ctx,
+        "%d AUR package(s) already exist in a declared repo; move them to " ..
+        "archLua.packages to install instead of build: %s",
+        #moved, table.concat(shown, ", "))
+    end
+  end
+
   local extra = {}
   if manifest.packages.prune and not opts.noRemove then
     local keep = {}

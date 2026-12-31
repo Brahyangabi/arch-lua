@@ -128,8 +128,8 @@ function M.plan(ctx, manifest, state, opts)
     end
     if #missing > 0 then
       actions[#actions + 1] = {
-        backend = "repos", op = "keys", priority = 6,
-        repo = repo, fingerprints = missing, keyserver = repo.keyserver,
+        backend = "repos", op = "keys", priority = 6, repo = repo,
+        fingerprints = missing, keyserver = repo.keyserver,
       }
     end
 

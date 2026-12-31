@@ -182,6 +182,20 @@ function M.stat(ctx, absPath)
   return { mode = mode, owner = owner, group = group }
 end
 
+--- Can accounts be written into ctx.rootDir?
+--
+-- `useradd --root DIR` chroots, which needs uid 0; without it the command
+-- fails with "unable to chroot", which is what a `--root-dir` rehearsal by a
+-- normal user used to report as a failed action. A toolPath means the
+-- operating system is simulated (tests, fake binaries), so the constraint does
+-- not apply there.
+function M.canWriteAccounts(ctx)
+  if M.isRealRoot(ctx) then return true end
+  if ctx.toolPath and ctx.toolPath ~= "" then return true end
+  local ok, out = M.query(ctx, M.command(ctx, "id", { "-u" }))
+  return ok and out:match("^%s*0%s*$") ~= nil
+end
+
 --- Is the effective uid 0 for this context? Only meaningful on a real root.
 function M.canChown(ctx)
   if not M.isRealRoot(ctx) then return false end

@@ -69,6 +69,7 @@ function M.detect(ctx)
   state.passwd = passwd
   state.groups = group
   state.memberships = memberships
+  state.writable = Tools.canWriteAccounts(ctx)
   return state
 end
 
@@ -76,6 +77,15 @@ function M.plan(ctx, manifest, state, opts)
   local actions = {}
   if state.available == false then
     Tools.warn(ctx, "account state unknown (%s); users and groups are not planned", state.reason)
+    return actions
+  end
+  if state.writable == false then
+    -- readable but not writable: a rehearsal directory owned by a normal user.
+    -- Planning nothing is the honest answer; `useradd --root` cannot work here
+    -- and reporting six failures for it teaches nobody anything.
+    Tools.warn(ctx,
+      "accounts cannot be written into %s without root (useradd chroots into the " ..
+      "target); users and groups are not planned", tostring(ctx.rootDir))
     return actions
   end
   local declaredGroups = manifest.users.groups or {}

@@ -240,6 +240,52 @@ H.describe("repos", function()
     end)
   end)
 
+  H.it("points out AUR packages a declared repo already ships", function()
+    sandbox(profile([[
+  config = {
+    archLua = {
+      hostName = "t",
+      packages = { "niri" },
+      aurPackages = { "noctalia", "equicord" },
+      repos = {
+        ["chaotic-aur"] = {
+          servers = { "https://cdn-mirror.chaotic.cx/$repo/$arch" },
+          fingerprints = { "]] .. FP .. [[" },
+          keyserver = "hkps://keyserver.ubuntu.com",
+        },
+      },
+    },
+  },
+]]), { keys = { FP } }, function(env)
+      env.write("/.state/repo_chaotic-aur", "chaotic-aur noctalia 1.2.3-1\nchaotic-aur niri 25.05-1\n")
+      local text = env.cli("plan")
+      H.contains(text, "1 AUR package(s) already exist in a declared repo")
+      H.contains(text, "noctalia [chaotic-aur]")
+    end)
+  end)
+
+  H.it("does not warn when the repo does not have them", function()
+    sandbox(profile([[
+  config = {
+    archLua = {
+      hostName = "t",
+      aurPackages = { "potato-launcher" },
+      repos = {
+        ["chaotic-aur"] = {
+          servers = { "https://cdn-mirror.chaotic.cx/$repo/$arch" },
+          fingerprints = { "]] .. FP .. [[" },
+          keyserver = "hkps://keyserver.ubuntu.com",
+        },
+      },
+    },
+  },
+]]), { keys = { FP } }, function(env)
+      env.write("/.state/repo_chaotic-aur", "chaotic-aur noctalia 1.2.3-1\n")
+      local text = env.cli("plan")
+      H.ok(not text:find("already exist in a declared repo", 1, true), "no false alarm")
+    end)
+  end)
+
   H.it("reports a keyserver that is unreachable, and why", function()
     sandbox(profile(chaotic()), {}, function(env)
       local f = assert(io.open(env.tools.stateDir .. "/keyserver_down", "w"))

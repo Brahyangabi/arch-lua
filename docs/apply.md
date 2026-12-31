@@ -88,6 +88,11 @@ is missing the backend warns, plans the file/user/unit work anyway, and says so
 on stderr. Removal requires `archLua.prune = true`, minus `keepPackages`, minus
 `--no-remove`.
 
+When the profile declares both a repo and AUR packages, `pacman -Sl <repo>` is
+asked which of them the repo already ships — a profile that declares
+chaotic-aur and then builds `noctalia` from the AUR is doing the slow thing by
+accident, and the note says which declaration to move.
+
 **repos** (`lib/backends/repos.lua`). A declared repository is three things: a
 stanza in `/etc/pacman.conf`, the keys that sign it, and a database pacman can
 read. The backend writes the stanza as a *marked block*
@@ -133,7 +138,13 @@ about, backed up, left in place.
 
 **users** (`lib/backends/users.lua`). Groups and users are created, never
 deleted, because deleting an account or group can orphan files and nothing in
-the manifest says "this machine has no other users". Supplementary groups are
+the manifest says "this machine has no other users". A target that cannot be
+written gets a note and no actions: `useradd --root` chroots into the target,
+chroot needs uid 0, so a `--root-dir` rehearsal as a normal user used to report
+six failed `groupadd`/`useradd` lines for a permission the rehearsal never
+needed. `Tools.canWriteAccounts` is the single place that decides, and a
+`ARCH_LUA_TOOLPATH` (fake binaries) counts as writable, because those tools do
+not chroot. Supplementary groups are
 added one by one. A declared `hashedPasswordFile` becomes a `password` action
 marked `blocked`: the secrets backend does not exist yet, and pretending an
 account is converged when its password was never set would be worse than
