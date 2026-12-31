@@ -94,8 +94,8 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `gc [--keep N]` | forget old generations and their backups; the newest complete one always survives |
 
 `services.<name>.enable` is the shorthand for the things that always travel
-together: a package, a unit, a group and a config file. 34 definitions ship,
-from `bluetooth` and `openssh` to `libvirtd`, `postgresql` and `pipewire`; a
+together: a package, a unit, a group and a config file. 51 definitions ship,
+from `bluetooth` and `openssh` to `libvirtd`, `postgresql`, `pipewire` and `samba`; a
 definition is one file and is expanded before the manifest is built, so
 `apply`, `rollback` and `gc` see ordinary actions. See `docs/services.md`.
 | `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |

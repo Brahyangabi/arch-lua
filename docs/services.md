@@ -5,7 +5,7 @@ of which knows that turning one thing on means a package, a unit, a config
 file, a user and a firewall port — and wires all of them together so you write
 one line.
 
-arch-lua has the mechanism those modules are built on, and 34 services.
+arch-lua has the mechanism those modules are built on, and 51 services.
 
 ```lua
 services = {
@@ -43,7 +43,7 @@ special kind of state, it is a shorthand for declaring it.
 
 ## What ships
 
-34 definitions, defaults shown (every one of them is an option you can turn
+51 definitions, defaults shown (every one of them is an option you can turn
 off, and the `users` lists are empty unless you fill them):
 
 | service | contributes |
@@ -51,20 +51,30 @@ off, and the `users` lists are empty unless you fill them):
 | `apache` | `apache`; `httpd.service` |
 | `avahi` | `avahi`, `nss-mdns`; `avahi-daemon.service` |
 | `bluetooth` | `bluez`, `bluez-utils`; `bluetooth.service` |
+| `bolt` | `bolt`; `bolt.service` |
 | `caddy` | `caddy`; `caddy.service` |
 | `chrony` | `chrony`; `chronyd.service` |
+| `cockpit` | `cockpit`; `cockpit.socket` |
 | `cronie` | `cronie`; `cronie.service` |
 | `cups` | `cups`; `cups.socket`; lpadmin (group) |
 | `docker` | `docker`, `docker-compose`; `docker.socket`; docker (group) |
 | `earlyoom` | `earlyoom`; `earlyoom.service` |
+| `fail2ban` | `fail2ban`; `fail2ban.service`; writes `/etc/fail2ban/jail.d/arch-lua.local` |
 | `flatpak` | `flatpak` |
 | `fstrim` | `fstrim.timer` |
 | `fwupd` | `fwupd`; `fwupd-refresh.timer` |
+| `gitea` | `gitea`; `gitea.service` |
+| `grafana` | `grafana`; `grafana.service` |
+| `iio-sensor-proxy` | `iio-sensor-proxy`; `iio-sensor-proxy.service` |
+| `keyd` | `keyd`; `keyd.service` |
 | `libvirtd` | `libvirt`, `qemu-desktop`; `libvirtd.service`; libvirt (group) |
 | `mariadb` | `mariadb`; `mariadb.service` |
 | `networkmanager` | `networkmanager`; `NetworkManager.service` |
+| `nfs-server` | `nfs-utils`; `nfs-server.service` |
 | `nftables` | `nftables`; `nftables.service` |
 | `nginx` | `nginx`; `nginx.service` |
+| `node-exporter` | `prometheus-node-exporter`; `prometheus-node-exporter.service` |
+| `oomd` | `systemd-oomd.service` |
 | `openssh` | `openssh`; `sshd.service`; writes `/etc/ssh/sshd_config.d/50-arch-lua.conf` |
 | `paccache` | `pacman-contrib`; `paccache.timer` |
 | `php-fpm` | `php-fpm`; `php-fpm.service` |
@@ -72,15 +82,22 @@ off, and the `users` lists are empty unless you fill them):
 | `podman` | `podman` |
 | `postgresql` | `postgresql`; `postgresql.service` |
 | `power-profiles-daemon` | `power-profiles-daemon`; `power-profiles-daemon.service` |
+| `prometheus` | `prometheus`; `prometheus.service` |
 | `redis` | `redis`; `redis.service` |
 | `reflector` | `reflector`; `reflector.timer` |
+| `samba` | `samba`; `smb.service`; writes `/etc/samba/smb.conf` |
 | `sddm` | `sddm`; `sddm.service` |
 | `smartd` | `smartmontools`; `smartd.service` |
-| `syncthing` | `syncthing`; `syncthing@syncthing.service`; syncthing (account) |
+| `snapper` | `snapper`; `snapper-cleanup.timer`, `snapper-timeline.timer` |
+| `syncthing` | `syncthing`; `syncthing@syncthing.service`; syncthing (user) |
 | `tailscale` | `tailscale`; `tailscaled.service` |
+| `thermald` | `thermald`; `thermald.service` |
 | `tlp` | `tlp`; `tlp.service` |
 | `udisks2` | `udisks2`; `udisks2.service` |
 | `ufw` | `ufw`; `ufw.service` |
+| `unbound` | `unbound`; `unbound.service` |
+| `upower` | `upower`; `upower.service` |
+| `zerotier-one` | `zerotier-one`; `zerotier-one.service` |
 | `zram` | `zram-generator`; writes `/etc/systemd/zram-generator.conf` |
 
 Each definition is one file in `lib/services/`, and each states the things it
@@ -89,6 +106,11 @@ group is root-equivalent, sshd with `PasswordAuthentication = false` refuses
 every login until keys exist, `tailscaled` is enabled but not logged in,
 mariadb and postgresql need one `initdb`, `smartd` ships with `DEVICESCAN`
 commented out, ufw's policy is not a file arch-lua owns.
+
+A definition's contributions are code, so they can be wrong. When one of them
+throws, the error says which service and which contribution —
+`services.samba.files: services.samba.shares.media has no 'path'` — rather than
+`lib/services/samba.lua:11: attempt to concatenate a nil value`.
 
 ## Using it in a profile
 
@@ -182,10 +204,30 @@ copy between machines and profiles.
   `lib/services/syncthing.lua`, which uses the packaged template instead).
 - **No secrets.** `tailscale up`, Syncthing's GUI password and `sshd` keys are
   manual until the age/sops backend lands. Each service says so in a warning.
-- **34, not twenty thousand.** A definition is cheap, but a service that is
+- **51, not twenty thousand.** A definition is cheap, but a service that is
   wrong is worse than one that is missing: each of these was written against
   what Arch actually ships, and none of them pretends to configure the
   upstream application beyond its packaged defaults. Package-owned config
   files (`/etc/nginx/nginx.conf`, `/etc/caddy/Caddyfile`, `/etc/tlp.d`, …)
   are deliberately left to you, with a warning saying so — that is the line
   between "arch-lua configures this" and "arch-lua owns this".
+
+## Deliberately not ported
+
+The list above is what I could write against what Arch actually ships. These are
+the ones I left out, and why — a service that half-works is worse than one that
+is missing:
+
+- **wireguard, openvpn.** `wg-quick` wants `PrivateKey = <base64>` inside the
+  interface config, and a manifest that records a private key in the state
+  directory is a leak with a nice UI. This belongs to the secrets work: declare
+  the file, keep the key out of the manifest.
+- **greetd.** `/etc/greetd/config.toml` is package-owned and greetd has no
+  drop-in directory, so writing it would mean owning a file the package owns.
+  Write that one by hand.
+- **seatd.** The daemon is trivial to enable, but which group your account needs
+  depends on your libseat setup, and I am not willing to guess that at you.
+- **winbind / samba AD DC, mail (opensmtpd, postfix).** Both want a domain or a
+  hostname, a database and a set of secrets before they do anything useful.
+- **zfs, mdadm.** Arrays and pools are created outside the declarative path; a
+  service definition would suggest arch-lua builds them, and it does not.

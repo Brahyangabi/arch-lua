@@ -309,3 +309,64 @@ H.describe("services/registry", function()
     end
   end)
 end)
+
+H.describe("services/samba", function()
+  local function expand(config, key)
+    local e = Services.expand(config)
+    return key and e.files[key].spec.text or e
+  end
+
+  H.it("renders a share with the defaults that smb.conf needs", function()
+    local text = expand({ samba = { enable = true, shares = {
+      media = { path = "/srv/media", readOnly = true, users = { "brahyan" } },
+    } } }, "/etc/samba/smb.conf")
+    H.ok(text:find("%[global%]"), "has a global section")
+    H.ok(text:find("server min protocol = SMB2"), "refuses SMB1")
+    H.ok(text:find("%[media%]"), "declares the share")
+    H.ok(text:find("read only = yes"), "honours readOnly")
+    H.ok(text:find("guest ok = no"), "guest access is off unless asked for")
+    H.ok(text:find("valid users = brahyan"), "lists the valid users")
+    H.ok(text:find("path = /srv/media"), "writes the path")
+  end)
+
+  H.it("names the share that has no path instead of writing path = nil", function()
+    local ok, err = pcall(Services.expand, { samba = { enable = true, shares = {
+      media = { readOnly = true },
+    } } })
+    H.ok(not ok, "a share without a path is an error")
+    H.ok(tostring(err):find("services.samba.shares.media has no 'path'", 1, true) ~= nil,
+      tostring(err))
+  end)
+
+  H.it("writes nothing but smb.conf, and leaves the package's file alone", function()
+    local e = expand({ samba = { enable = true } })
+    local paths = {}
+    for path in pairs(e.files) do paths[#paths + 1] = path end
+    H.eq(paths, { "/etc/samba/smb.conf" })
+    H.ok(e.files["/etc/samba/smb.conf.default"] == nil,
+      "smb.conf.default stays the package's")
+  end)
+end)
+
+H.describe("services/fail2ban", function()
+  H.it("writes a jail.d drop-in rather than touching jail.conf", function()
+    local e = Services.expand({ fail2ban = { enable = true,
+      jails = { "sshd", "apache-auth" }, maxretry = 3 } })
+    H.ok(e.files["/etc/fail2ban/jail.conf"] == nil, "jail.conf is left alone")
+    local text = e.files["/etc/fail2ban/jail.d/arch-lua.local"].spec.text
+    H.ok(text:find("maxretry = 3"), "honours maxretry")
+    H.ok(text:find("%[sshd%]") and text:find("%[apache%-auth%]"), "both jails enabled")
+    H.ok(text:find("backend = systemd"), "reads the journal, which is where Arch logs")
+  end)
+
+  H.it("enables no jail when asked for none, and says so", function()
+    local e = Services.expand({ fail2ban = { enable = true, jails = {} } })
+    local text = e.files["/etc/fail2ban/jail.d/arch-lua.local"].spec.text
+    H.ok(text:find("%[sshd%]") == nil, "no jail sections")
+    local found = false
+    for _, w in ipairs(e.warnings) do
+      if w.message:find("fail2ban%-client status") then found = true end
+    end
+    H.ok(found, "the warning points at fail2ban-client status")
+  end)
+end)

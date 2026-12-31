@@ -47,20 +47,30 @@ M.BUILTIN = {
   "apache",
   "avahi",
   "bluetooth",
+  "bolt",
   "caddy",
   "chrony",
+  "cockpit",
   "cronie",
   "cups",
   "docker",
   "earlyoom",
+  "fail2ban",
   "flatpak",
   "fstrim",
   "fwupd",
+  "gitea",
+  "grafana",
+  "iio-sensor-proxy",
+  "keyd",
   "libvirtd",
   "mariadb",
   "networkmanager",
+  "nfs-server",
   "nftables",
   "nginx",
+  "node-exporter",
+  "oomd",
   "openssh",
   "paccache",
   "php-fpm",
@@ -68,15 +78,22 @@ M.BUILTIN = {
   "podman",
   "postgresql",
   "power-profiles-daemon",
+  "prometheus",
   "redis",
   "reflector",
+  "samba",
   "sddm",
   "smartd",
+  "snapper",
   "syncthing",
   "tailscale",
+  "thermald",
   "tlp",
   "udisks2",
   "ufw",
+  "unbound",
+  "upower",
+  "zerotier-one",
   "zram",
 }
 
@@ -139,21 +156,41 @@ end
 
 -- Binding a definition to given values ------------------------------------
 
-local function materialize(what, value, v)
+--- The message without Lua's position prefix, and without a second
+--- "arch-lua:" from a definition that already raised a deliberate error.
+local function cleanError(err)
+  local text = tostring(err)
+  if text:match("^arch%-lua: ") then
+    return text:sub(11)
+  end
+  return (text:gsub("^.-:%d+: ", ""))
+end
+
+--- Call one of a definition's contributions.
+--
+-- A definition is data, but its contributions are code, and code in a
+-- definition can be wrong. A raw Lua error from here ("lib/services/samba.lua:11:
+-- attempt to concatenate a nil value") says nothing about which service and
+-- which contribution, so every crash is reported as `services.<name>.<key>`.
+local function materialize(name, key, what, value, v)
   if value == nil then return nil end
   local result
   if type(value) == "function" then
-    result = value(v)
+    local ok, res = pcall(value, v)
+    if not ok then
+      error(string.format("arch-lua: services.%s.%s: %s", name, key, cleanError(res)), 0)
+    end
+    result = res
   else
     result = value
   end
   if result == nil then return nil end
   if what == "list" then
     if not U.isArray(result) then
-      error(string.format("arch-lua: a service's %s must be a list", what), 0)
+      error(string.format("arch-lua: services.%s.%s must be a list", name, key), 0)
     end
   elseif type(result) ~= "table" then
-    error(string.format("arch-lua: a service's %s must be a table", what), 0)
+    error(string.format("arch-lua: services.%s.%s must be a table", name, key), 0)
   end
   return result
 end
@@ -260,13 +297,13 @@ function M.expandOne(def, name, given, out)
     local v = valuesFor(def, given)
     out.enabled[#out.enabled + 1] = name
 
-    for _, p in ipairs(materialize("list", def.packages, v) or {}) do
+    for _, p in ipairs(materialize(name, "packages", "list", def.packages, v) or {}) do
       out.packages[#out.packages + 1] = p
     end
-    for _, p in ipairs(materialize("list", def.aurPackages, v) or {}) do
+    for _, p in ipairs(materialize(name, "aurPackages", "list", def.aurPackages, v) or {}) do
       out.aurPackages[#out.aurPackages + 1] = p
     end
-    for _, unit in ipairs(materialize("list", def.units, v) or {}) do
+    for _, unit in ipairs(materialize(name, "units", "list", def.units, v) or {}) do
       if out.units[unit] and out.units[unit] ~= origin then
         error(string.format(
           "arch-lua: %s and %s both enable %s\n  keep one of them, or set the unit yourself under systemd.services",
@@ -274,10 +311,10 @@ function M.expandOne(def, name, given, out)
       end
       out.units[unit] = origin
     end
-    for _, unit in ipairs(materialize("list", def.userUnits, v) or {}) do
+    for _, unit in ipairs(materialize(name, "userUnits", "list", def.userUnits, v) or {}) do
       out.userUnits[unit] = origin
     end
-    for path, spec in pairs(materialize("map", def.files, v) or {}) do
+    for path, spec in pairs(materialize(name, "files", "map", def.files, v) or {}) do
       if out.files[path] then
         error(string.format(
           "arch-lua: %s and %s both write %s\n  a service should own its own paths; keep one of them",
@@ -285,13 +322,13 @@ function M.expandOne(def, name, given, out)
       end
       out.files[path] = { spec = spec, origin = origin }
     end
-    for user, spec in pairs(materialize("map", def.users, v) or {}) do
+    for user, spec in pairs(materialize(name, "users", "map", def.users, v) or {}) do
       out.users[user] = { spec = spec, origin = origin }
     end
-    for group, spec in pairs(materialize("map", def.groups, v) or {}) do
+    for group, spec in pairs(materialize(name, "groups", "map", def.groups, v) or {}) do
       out.groups[group] = { spec = spec, origin = origin }
     end
-    for _, message in ipairs(materialize("list", def.warnings, v) or {}) do
+    for _, message in ipairs(materialize(name, "warnings", "list", def.warnings, v) or {}) do
       out.warnings[#out.warnings + 1] = { message = message, origin = origin }
     end
   end
