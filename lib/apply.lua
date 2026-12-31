@@ -112,6 +112,7 @@ function M.transaction(ctx, manifest, manifestHash, plan, opts)
   local execReport = Reconcile.execute(ctx, plan, {
     backupDir = backupDir,
     allowRemove = allowRemove,
+    overwrite = opts.overwrite,
   })
 
   local records = {}

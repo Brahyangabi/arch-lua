@@ -250,6 +250,26 @@ function M.plan(ctx, manifest, state, opts)
   return actions
 end
 
+--- pacman refuses to overwrite files it does not own, and reports it as a
+-- commit error listing "pkg: /path exists in filesystem". That usually means a
+-- stray install (npm -g, corepack enable, a curl | sh), so say what it means
+-- and how to get past it deliberately.
+local function conflictMessage(out)
+  local paths, seen = {}, {}
+  for path in out:gmatch(":%s*(/[^%s]+) exists in filesystem") do
+    if not seen[path] then
+      seen[path] = true
+      paths[#paths + 1] = path
+    end
+  end
+  if #paths == 0 then return nil end
+  return string.format(
+    "install failed: %d file(s) already exist and no package owns them: %s\n" ..
+    "  they come from an install outside pacman (npm -g, `corepack enable`, a script)\n" ..
+    "  remove them, or let pacman take them over: apply --overwrite '%s'",
+    #paths, table.concat(paths, ", "), paths[1] .. "*")
+end
+
 local function withPackages(base, packages)
   local args = {}
   for i, a in ipairs(base) do args[i] = a end
@@ -270,8 +290,16 @@ function M.apply(ctx, action, opts)
     return true, string.format("marked %d package(s) explicit", #action.packages)
   elseif action.op == "install" then
     local args = withPackages({ "-S", "--needed", "--noconfirm" }, action.packages)
+    if opts.overwrite then
+      args[#args + 1] = "--overwrite"
+      args[#args + 1] = opts.overwrite
+    end
     local ok, out = Tools.run(ctx, pacman(ctx, args))
-    if not ok then return false, "install failed: " .. (out or "") end
+    if not ok then
+      local explained = conflictMessage(out or "")
+      if explained then return false, explained end
+      return false, "install failed: " .. (out or "")
+    end
     return true, "installed " .. #action.packages .. " package(s)"
   elseif action.op == "remove" then
     if not opts.allowRemove then

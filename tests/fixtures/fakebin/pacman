@@ -33,8 +33,25 @@ case "$1" in
     exit 0 ;;
   -S)
     shift
+    if [ -f "$STATE/conflict" ]; then
+      case " $* " in
+        *" --overwrite "*)
+          # a real pacman takes the files over once told to
+          rm -f "$STATE/conflict" ;;
+        *)
+          echo "error: failed to commit transaction (conflicting files)"
+          sed 's/^/pnpm: /; s/$/ exists in filesystem/' "$STATE/conflict"
+          echo "Errors occurred, no packages were upgraded."
+          exit 1 ;;
+      esac
+    fi
+    skip=0
     for a in "$@"; do
-      case "$a" in --*) continue ;; esac
+      if [ "$skip" = "1" ]; then skip=0; continue; fi
+      case "$a" in
+        --overwrite) skip=1; continue ;;
+        --*) continue ;;
+      esac
       grep -qx "$a" "$STATE/explicit" || printf '%s\n' "$a" >> "$STATE/explicit"
       printf '%s 1.0-1\n' "$a" >> "$STATE/versions"
     done

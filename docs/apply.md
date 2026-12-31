@@ -205,6 +205,22 @@ full picture than with the first error. The generation is `complete: false` if
 anything failed, and only complete generations are used as the baseline for the
 next diff — otherwise a half-applied change would look like the intended state.
 
+One failure is called out in arch-lua's own words rather than pacman's: pacman
+refuses to overwrite a file no package owns, and reports it — at the very end of
+the transaction, after the download — as `pkg: /path exists in filesystem`. That
+is usually a stray install (`npm -g`, `corepack enable`, a `curl | sh`), so the
+report names every path, says where they plausibly came from, and offers the
+deliberate way past it:
+
+```
+$ sudo arch-lua apply --overwrite '/usr/bin/pn*'
+```
+
+`--overwrite` is passed straight to `pacman -S --overwrite`, so it takes a pacman
+glob and only applies to packages installed in that run. Removing the files is
+equally fine and needs no flag; either way pacman then owns the paths, and a
+later run with no `--overwrite` sees them as installed rather than in the way.
+
 ```json
 {
   "schema": 1, "generation": 4, "host": "desktop", "complete": true,

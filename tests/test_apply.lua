@@ -185,6 +185,28 @@ H.describe("apply/files", function()
     end)
   end)
 
+  H.it("explains a file conflict pacman refuses to resolve on its own", function()
+    sandbox(profile([[
+  config = { archLua = { hostName = "t", packages = { "pnpm" } } },
+]]), function(env)
+      local f = assert(io.open(env.tools.stateDir .. "/conflict", "w"))
+      f:write("/usr/bin/pnpm\n/usr/bin/pnpx\n")
+      f:close()
+
+      local out, code = env.cli("apply --yes")
+      H.eq(code, 1, "the transaction failed")
+      H.contains(out, "2 file(s) already exist and no package owns them")
+      H.contains(out, "/usr/bin/pnpm")
+      H.contains(out, "apply --overwrite '/usr/bin/pnpm*'")
+
+      -- and the flag is a real one, not just advice
+      local _, okCode = env.cli("apply --yes --overwrite '/usr/bin/pn*'")
+      H.eq(okCode, 0)
+      -- the fake logs the argv it received, after the shell stripped quoting
+      H.contains(env.log(), "--overwrite /usr/bin/pn*")
+    end)
+  end)
+
   H.it("backs up the previous content before overwriting", function()
     sandbox(SIMPLE, function(env)
       env.write("/etc/thing.conf", "old=1\n")

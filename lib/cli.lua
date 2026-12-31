@@ -24,7 +24,7 @@ local M = {}
 
 local VALUE_FLAGS = {
   host = true, repo = true, entry = true, out = true, path = true,
-  ["root-dir"] = true,
+  ["root-dir"] = true, overwrite = true,
 }
 
 local USAGE = [==[
@@ -68,6 +68,7 @@ apply options:
   --no-remove         ignore archLua.prune for this run
   --no-upgrade        never run `pacman -Syu` before installing
   --path FILE        import-packages: where to write (default modules/packages.lua)
+  --overwrite GLOB   apply: let pacman take over files it does not own
   --force            overwrite an existing file
   --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
   --verbose           print every command that runs
@@ -405,6 +406,7 @@ commands.apply = function(flags, scriptDir, positional)
 
   local okRun, report = pcall(Apply.transaction, ctx, built.manifest, built.hash, plan, {
     noRemove = flags["no-remove"],
+    overwrite = flags.overwrite,
   })
   Apply.releaseLock(ctx, built.manifest.settings.runDir)
   if not okRun then error(report, 0) end
