@@ -126,6 +126,50 @@ next diff — otherwise a half-applied change would look like the intended state
 }
 ```
 
+## What the machine knows about itself
+
+The repository is the *source*; the machine keeps the *result*. After every run
+`apply` writes two files next to the config it just applied:
+
+```
+/etc/arch-lua/active.lua      host, generation, manifest hash, when, from where
+/etc/arch-lua/manifest.json   the full applied manifest, pretty-printed
+```
+
+`active.lua` is real Lua, so anything can read it without a parser:
+
+```lua
+return {
+  host = "desktop",
+  generation = 3,
+  manifestHash = "b3d2…",
+  appliedAt = "2026-12-31T17:10:52Z",
+  complete = true,
+  repo = "/home/brahyan/arch-lua",
+  manifestPath = "/etc/arch-lua/manifest.json",
+}
+```
+
+```sh
+$ arch-lua machine
+desktop, generation 3 (complete), applied 2026-12-31T17:10:52Z, from /home/brahyan/arch-lua
+```
+
+Two properties are deliberate:
+
+- These files are **not** part of the desired-state manifest. Their content
+  carries the generation number, so declaring them would make every plan show a
+  pending change forever. They are written after the generation is recorded, and
+  the files backend never removes them.
+- Writing them is **best effort**. A read-only `/etc` produces a note, not a
+  failed apply: the system already changed, and this is a record of that, not a
+  transaction participant.
+
+`/etc/arch-lua/` holds nothing you edit by hand, and nothing is read from it to
+build a plan — the repository stays the only input. It exists so a machine can
+describe itself at 3 a.m. without your git checkout, and so `manifest.json` can
+be diffed against the repo by an audit tool later (milestone 4).
+
 ## Rehearsing without root or pacman
 
 ```sh

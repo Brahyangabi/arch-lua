@@ -12,6 +12,7 @@ local U = require("lib.util")
 local Tools = require("lib.tools")
 local Reconcile = require("lib.reconcile")
 local Generations = require("lib.generations")
+local Machine = require("lib.machine")
 local Pacman = require("lib.backends.pacman")
 
 local M = {}
@@ -142,6 +143,16 @@ function M.transaction(ctx, manifest, manifestHash, plan, opts)
 
   local n, path = Generations.write(ctx, stateDir, gen)
   gen.generation = n
+
+  -- /etc/arch-lua: what this machine is running, readable without the repo.
+  Machine.record(ctx, manifest, {
+    generation = n,
+    manifestHash = manifestHash,
+    host = manifest.host,
+    createdAt = gen.createdAt,
+    complete = gen.complete,
+    repo = ctx.repoRoot or ctx.repo or "",
+  })
 
   return {
     generation = n,

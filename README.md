@@ -90,6 +90,7 @@ rendered `/etc/sway/config`, `secrets/` (encrypted material only), and a fresh
 | `plan` | render the desired-state manifest and the changes it implies (never touches anything) |
 | `apply` | converge the machine: packages, files, users, units; records a generation |
 | `generations [--json]` | list what each apply did |
+| `machine [--json]` | what `/etc/arch-lua/active.lua` says this machine is running |
 | `eval` | print the fully resolved config as JSON |
 | `eval --defs` | also show which module defined which option, and at what priority |
 | `check` | evaluate and report assertions / warnings |
@@ -280,9 +281,11 @@ tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 
 `/var/lib/arch-lua/` (generations, backups) and `/run/arch-lua/` (lock) are the
-reconciler's territory; `/etc/arch-lua/` stays reserved for a future
-`active.lua`/`manifest.json` pair so a machine can boot its profile without the
-git checkout.
+reconciler's territory. `/etc/arch-lua/` holds the record `apply` writes after
+each run — `active.lua` (host, generation, hash, repo) and `manifest.json` (the
+full applied manifest) — so a machine can describe itself without the git
+checkout. The repository remains the source of truth; nothing is read back from
+`/etc` to build a plan.
 
 ## Tests
 

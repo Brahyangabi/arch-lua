@@ -17,6 +17,7 @@ local Tools = require("lib.tools")
 local Apply = require("lib.apply")
 local Reconcile = require("lib.reconcile")
 local Generations = require("lib.generations")
+local Machine = require("lib.machine")
 local VERSION = require("lib.version")
 
 local M = {}
@@ -35,6 +36,7 @@ commands:
   plan                show what would change (read-only; the default)
   apply               converge the system to the profile, recording a generation
   generations         list applied generations
+  machine             what /etc/arch-lua says this machine is running
   init [DIR]          create a working profile in DIR (default: .)
   eval                print the fully resolved config as JSON
   check               evaluate and report assertions/warnings
@@ -269,7 +271,10 @@ commands.plan = function(flags, scriptDir, positional)
     io.stderr:write("warning: " .. w .. "\n")
   end
 
+  local repoRoot = result.root
+
   local ctx = buildContext(flags)
+  ctx.repoRoot = repoRoot
   local plan = Apply.planFor(ctx, built.manifest, {
     noRemove = flags["no-remove"],
     noUpgrade = flags["no-upgrade"],
@@ -304,7 +309,10 @@ commands.apply = function(flags, scriptDir, positional)
     io.stderr:write("warning: " .. w .. "\n")
   end
 
+  local repoRoot = result.root
+
   local ctx = buildContext(flags)
+  ctx.repoRoot = repoRoot
 
   local plan = Apply.planFor(ctx, built.manifest, {
     noRemove = flags["no-remove"],
@@ -401,6 +409,27 @@ commands.apply = function(flags, scriptDir, positional)
     end
   end
   return report.complete and 0 or 1
+end
+
+commands.machine = function(flags, scriptDir, positional)
+  local ctx = buildContext(flags)
+  local info, reason = Machine.readActive(ctx)
+  if not info then
+    if flags.json then
+      writeOut(Json.encode({ error = reason }, { indent = 2 }), flags)
+    else
+      io.stderr:write("no record: " .. tostring(reason) .. "\n")
+      io.stderr:write("apply a profile first (sudo arch-lua apply), or read "
+        .. "<root>/etc/arch-lua/manifest.json\n")
+    end
+    return 1
+  end
+  if flags.json then
+    writeOut(Json.encode(info, { indent = 2 }), flags)
+  else
+    io.write(Machine.describe(info) .. "\n")
+  end
+  return 0
 end
 
 commands.generations = function(flags, scriptDir, positional)
