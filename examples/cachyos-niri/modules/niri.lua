@@ -11,6 +11,10 @@
 
 local USER = "brahyan"
 local HOME = "/home/" .. USER
+-- where the kdl files live inside ~/.config/niri: "" for niri/*.kdl,
+-- "cfg" if your config is niri/cfg/*.kdl (niri includes are relative, so the
+-- templates do not care)
+local SUBDIR = ""
 
 local config = lib.load("files/niri/config.lua")
 local input = lib.load("files/niri/input.lua")
@@ -48,7 +52,8 @@ local KDL = {
 local files = {}
 for name, render in pairs(KDL) do
   -- per-file mkIf: the whole attrset cannot be conditional, its entries can
-  files[HOME .. "/.config/niri/" .. name] = lib.mkIf(
+  local prefix = SUBDIR == "" and "" or (SUBDIR .. "/")
+  files[HOME .. "/.config/niri/" .. prefix .. name] = lib.mkIf(
     function(cfg) return cfg.niri.enable end, managed(render))
 end
 
@@ -68,7 +73,7 @@ return {
       }),
 
       aurPackages = lib.mkIf(function(cfg) return cfg.niri.enable end, {
-        "xwaylandvideobridge",
+
       }),
     },
 

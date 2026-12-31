@@ -9,7 +9,18 @@ while [ "$1" = "--root" ] || [ "$1" = "--dbpath" ]; do shift 2; done
 case "$1" in
   -Qqen) cat "$STATE/explicit"; exit 0 ;;
   -Qqem) cat "$STATE/foreign"; exit 0 ;;
+  -Qq)   cat "$STATE/explicit"; cat "$STATE/deps" 2>/dev/null; exit 0 ;;
   -Q)    cat "$STATE/versions"; exit 0 ;;
+  -D)
+    shift
+    mkdir -p "$STATE"; touch "$STATE/deps"
+    for a in "$@"; do
+      case "$a" in --*) continue ;; esac
+      grep -qx "$a" "$STATE/explicit" || printf '%s\n' "$a" >> "$STATE/explicit"
+      grep -vx "$a" "$STATE/deps" > "$STATE/tmp" || true
+      mv "$STATE/tmp" "$STATE/deps"
+    done
+    exit 0 ;;
   -Syu)  exit 0 ;;
   -S)
     shift

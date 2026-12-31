@@ -88,7 +88,7 @@ function Helpers.fakeTools(root)
 
   local stateDir = root .. "/.state"
   mkdirp(stateDir)
-  for _, f in ipairs({ "explicit", "foreign", "versions", "enabled", "log" }) do
+  for _, f in ipairs({ "explicit", "foreign", "versions", "enabled", "log", "deps" }) do
     local fh = assert(io.open(stateDir .. "/" .. f, "a"))
     fh:close()
   end

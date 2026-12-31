@@ -18,9 +18,6 @@ return {
         "mpd", "mpc", "rmpc", "cava", "mpv",
       }),
 
-      aurPackages = lib.mkIf(function(cfg) return cfg.audio.enable end, {
-        "mpd-mpris",
-      }),
     },
 
     systemd = {

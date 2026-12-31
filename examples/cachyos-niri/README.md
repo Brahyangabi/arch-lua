@@ -83,3 +83,11 @@ that one action will not run. `arch-lua import-packages` gives you the truth for
 
 `prune` stays `false`, so a package you leave out is never uninstalled; it just
 stops being declared.
+
+A package installed only as a *dependency* is treated as satisfied: the plan
+promotes it with `pacman -D --asexplicit` instead of reinstalling it. So
+"install N packages" really means N packages you do not have.
+
+Two things deliberately not declared here: things you build yourself from a
+directory in your home (a launcher, a script — that is not a package), and AUR
+entries you have not verified exist under those exact names.

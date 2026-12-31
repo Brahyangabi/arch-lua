@@ -50,6 +50,7 @@ numbers are deliberate:
 | priority | backend | action | why here |
 |---|---|---|---|
 | 10 | pacman | `sync` (`pacman -Syu`) | a partial-upgrade install is the classic Arch breakage; upgrade first or not at all |
+| 15 | pacman | `asexplicit` (`-D --asexplicit`) | promote what is already on disk as a dependency |
 | 20 | pacman | `install` (`-S --needed --noconfirm`) | before files that may need the packages |
 | 25 | pacman | `aur` (helper `-S --needed`) | after sync, since `makepkg` builds against the new system |
 | 30 | users | `groupadd` | groups before users, so `-G` can name them |
@@ -67,8 +68,17 @@ numbers are deliberate:
 ## Backends
 
 **pacman** (`lib/backends/pacman.lua`). Sync runs once, first, and only when
-there is something to install, remove or `--no-upgrade` is absent. Explicit
-packages are compared against `pacman -Qqen`, AUR packages against `pacman -Qqem`;
+there is something to install, remove or `--no-upgrade` is absent.
+
+Three sets are read, not two: `-Qqen` (explicit), `-Qqem` (foreign/AUR) and
+`-Qq` (everything installed). The third one matters because a package that is
+installed *as a dependency* is satisfied — declaring it must not plan a
+reinstall. It plans `pacman -D --asexplicit` instead, which promotes the package
+so pacman knows a human wants it and `prune` can never take it away. Without
+that, a profile declaring `alsa-plugins` (usually a dependency) claims to need
+"install 117 packages" on a machine where they are all present.
+
+AUR packages are compared against `pacman -Qqem`;
 declared-but-missing AUR packages go through `archLua.aurHelper` (default
 `paru`) and are reported as `available` rather than silently assumed. If pacman
 is missing the backend warns, plans the file/user/unit work anyway, and says so

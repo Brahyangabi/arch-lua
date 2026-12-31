@@ -69,6 +69,19 @@ function M.detect(ctx)
   state.explicit, state.explicitList = parseList(out)
   local okForeign, outForeign = Tools.query(ctx, pacman(ctx, { "-Qqem" }))
   if okForeign then state.foreign, state.foreignList = parseList(outForeign) end
+
+  -- `-Qq` lists every installed package, explicit or pulled in as a dependency.
+  -- A declared package that is installed as a dependency is *satisfied*: it does
+  -- not need installing, it needs promoting, so that pacman knows a human wants
+  -- it (and `prune` never takes it away). Without this, declaring alsa-plugins
+  -- plans an "install" of something that is already on disk.
+  local okAll, outAll = Tools.query(ctx, pacman(ctx, { "-Qq" }))
+  if okAll then
+    state.installed, state.installedList = parseList(outAll)
+  else
+    state.installed = state.explicit
+    state.installedList = state.explicitList
+  end
   return state
 end
 
@@ -88,15 +101,34 @@ function M.plan(ctx, manifest, state, opts)
     desiredCount = desiredCount + 1
   end
 
-  local missing = {}
+  local installed = state.installed or state.explicit
+
+  local missing, promote = {}, {}
   for _, p in ipairs(manifest.packages.explicit) do
-    if not state.explicit[p] and not state.foreign[p] then missing[#missing + 1] = p end
+    if not state.explicit[p] and not state.foreign[p] then
+      if installed[p] then
+        promote[#promote + 1] = p
+      else
+        missing[#missing + 1] = p
+      end
+    end
   end
 
-  local missingAur = {}
+  local missingAur, promoteAur = {}, {}
   for _, p in ipairs(manifest.packages.aur) do
-    if not state.foreign[p] and not state.explicit[p] then missingAur[#missingAur + 1] = p end
+    if not state.foreign[p] and not state.explicit[p] then
+      if installed[p] then
+        promoteAur[#promoteAur + 1] = p
+      else
+        missingAur[#missingAur + 1] = p
+      end
+    end
   end
+
+  local promotes = {}
+  for _, p in ipairs(promote) do promotes[#promotes + 1] = p end
+  for _, p in ipairs(promoteAur) do promotes[#promotes + 1] = p end
+  table.sort(promotes)
 
   local extra = {}
   if manifest.packages.prune and not opts.noRemove then
@@ -116,6 +148,12 @@ function M.plan(ctx, manifest, state, opts)
     actions[#actions + 1] = {
       backend = "pacman", op = "sync", priority = 10,
       command = "pacman -Syu --noconfirm",
+    }
+  end
+  if #promotes > 0 then
+    actions[#actions + 1] = {
+      backend = "pacman", op = "asexplicit", priority = 15,
+      packages = promotes, command = "pacman -D --asexplicit",
     }
   end
   if #missing > 0 then
@@ -161,6 +199,11 @@ function M.apply(ctx, action, opts)
     local ok, out = Tools.run(ctx, pacman(ctx, { "-Syu", "--noconfirm" }))
     if not ok then return false, "pacman -Syu failed: " .. (out or "") end
     return true, "system upgraded (pacman -Syu)"
+  elseif action.op == "asexplicit" then
+    local args = withPackages({ "-D", "--asexplicit", "--noconfirm" }, action.packages)
+    local ok, out = Tools.run(ctx, pacman(ctx, args))
+    if not ok then return false, "pacman -D --asexplicit failed: " .. (out or "") end
+    return true, string.format("marked %d package(s) explicit", #action.packages)
   elseif action.op == "install" then
     local args = withPackages({ "-S", "--needed", "--noconfirm" }, action.packages)
     local ok, out = Tools.run(ctx, pacman(ctx, args))

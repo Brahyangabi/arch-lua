@@ -64,6 +64,10 @@ function M.describe(action)
   local op = action.op
   if action.backend == "pacman" then
     if op == "sync" then return "upgrade system (pacman -Syu)" end
+    if op == "asexplicit" then
+      return string.format("mark %d package(s) explicitly installed: %s",
+        #action.packages, listSome(action.packages))
+    end
     if op == "install" then
       return string.format("install %d package(s): %s", #action.packages, listSome(action.packages))
     end

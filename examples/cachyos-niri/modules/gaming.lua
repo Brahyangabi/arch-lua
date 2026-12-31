@@ -14,8 +14,10 @@ return {
       }),
 
       -- launchers and tools that only exist on the AUR
+      -- only things this machine actually has; a launcher you built yourself
+      -- from ~/potatoLauncher is *not* a package and must not be declared here
       aurPackages = lib.mkIf(function(cfg) return cfg.gaming.enable end, {
-        "sklauncher-bin", "potato-launcher", "equicord",
+        "sklauncher-bin", "equicord",
       }),
     },
   },

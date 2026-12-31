@@ -240,6 +240,43 @@ H.describe("apply/packages", function()
     end)
   end)
 
+  H.it("promotes a declared package that is only installed as a dependency", function()
+    sandbox(SIMPLE, function(env)
+      -- alsa-plugins-style case: on disk, but not explicit, so `pacman -Qqen`
+      -- does not list it. It must not be planned as an install.
+      local f = assert(io.open(env.tools.stateDir .. "/deps", "w"))
+      f:write("git\n")
+      f:close()
+
+      local _, code, json = env.cli("plan --diff --json")
+      H.eq(code, 0)
+      local install, promote
+      for _, a in ipairs(Json.decode(json).actions) do
+        if a.op == "install" then install = a end
+        if a.op == "asexplicit" then promote = a end
+      end
+      H.ok(promote ~= nil, "an explicit-marking action is planned")
+      H.ok(install == nil or not (install.packages and install.packages[1] == "git"),
+        "git is not reinstalled")
+
+      local out = env.cli("apply --yes")
+      H.contains(out, "marked 1 package(s) explicit")
+      H.contains(env.log(), "pacman -D --asexplicit --noconfirm git")
+      H.contains(Helpers.state(env.tools, "explicit"), "git")
+      H.ok(not Helpers.state(env.tools, "deps"):find("git", 1, true), "no longer a dependency")
+
+      -- and it converges: nothing left to do about git
+      local after, code2, json2 = env.cli("plan --diff --json")
+      H.eq(code2, 0)
+      for _, a in ipairs(Json.decode(json2).actions) do
+        if a.op == "install" and a.packages then
+          for _, p in ipairs(a.packages) do H.ok(p ~= "git", "git not reinstalled") end
+        end
+        H.ok(a.op ~= "asexplicit", "no second promotion: " .. tostring(after))
+      end
+    end)
+  end)
+
   H.it("does not remove anything when prune is off", function()
     sandbox(profile([[
   config = { archLua = { hostName = "t", packages = { "git" } } },
