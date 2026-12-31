@@ -16,9 +16,17 @@ return {
       type = types.listOf(types.str), default = {},
       description = "Users to add to the docker group.",
     },
+    compose = {
+      type = types.bool, default = true,
+      description = "Install docker-compose (the v2 `docker compose` plugin).",
+    },
   },
 
-  packages = { "docker" },
+  packages = function(v)
+    local out = { "docker" }
+    if v.compose then out[#out + 1] = "docker-compose" end
+    return out
+  end,
   units = { "docker.socket" },
   groups = { docker = {} },
   users = function(v) return Services.groupMembers("docker", v.users) end,

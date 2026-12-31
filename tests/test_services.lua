@@ -112,7 +112,7 @@ H.describe("services/manifest", function()
       [[services = { docker = { enable = true, users = { "brahyan" } } }]]))
     local m = built.manifest
     H.eq(m.services.enabled, { "docker" })
-    H.eq(m.packages.explicit, { "docker" })
+    H.eq(m.packages.explicit, { "docker", "docker-compose" })
     H.eq(m.systemd.services["docker.socket"].enable, true)
     H.ok(m.users.groups.docker ~= nil, "the docker group is declared")
     H.eq(m.users.users.brahyan.groups, { "docker" })
@@ -232,5 +232,80 @@ H.describe("services/apply", function()
         H.contains(out, "open that port")
         H.contains(env.read("/etc/ssh/sshd_config.d/50-arch-lua.conf"), "Port 2222")
       end)
+  end)
+end)
+
+-- Conformance over every definition ---------------------------------------
+--
+-- The services layer's value is that a definition is *only* data: if it cannot
+-- be expanded, or if two of them claim the same unit or file, that is a bug in
+-- the definition and this is where it surfaces.
+
+local Services = require("lib.services")
+
+H.describe("services/registry", function()
+  H.it("keeps the builtin list sorted and complete", function()
+    local files = {}
+    local pipe = assert(io.popen("ls -1 " .. H.REPO .. "/lib/services | sed 's/\\.lua$//'"))
+    for line in pipe:lines() do
+      if line ~= "" and line ~= "init" then files[#files + 1] = line end
+    end
+    pipe:close()
+    table.sort(files)
+    H.eq(Services.BUILTIN, files, "M.BUILTIN lists every file, sorted")
+  end)
+
+  H.it("every definition loads, matches its file, and has a summary", function()
+    for _, name in ipairs(Services.names()) do
+      local def = Services.get(name)
+      H.eq(def.name, name, name .. ".lua declares its own name")
+      H.ok(type(def.summary) == "string" and #def.summary > 20, name .. " has a real summary")
+      for key, decl in pairs(def.options or {}) do
+        H.ok(type(decl) == "table" and decl.type ~= nil,
+          string.format("%s.%s has a type", name, key))
+        H.ok(type(decl.description) == "string" and #decl.description > 5,
+          string.format("%s.%s has a description", name, key))
+      end
+    end
+  end)
+
+  H.it("expands every service with its own defaults", function()
+    for _, name in ipairs(Services.names()) do
+      local ok, err = pcall(Services.expand, { [name] = { enable = true } })
+      H.ok(ok, name .. " expands: " .. tostring(err))
+    end
+  end)
+
+  H.it("expands all of them at once without claiming the same unit or file", function()
+    local all = {}
+    for _, name in ipairs(Services.names()) do all[name] = { enable = true } end
+    local ok, expansion = pcall(Services.expand, all)
+    H.ok(ok, "every service at once: " .. tostring(expansion))
+    H.eq(#expansion.enabled, #Services.names())
+    H.ok(#expansion.packages > 30, "the union brings packages")
+  end)
+
+  H.it("only writes absolute paths, and each one exactly once", function()
+    local all = {}
+    for _, name in ipairs(Services.names()) do all[name] = { enable = true } end
+    local expansion = Services.expand(all)
+    for path, entry in pairs(expansion.files) do
+      H.ok(path:sub(1, 1) == "/", "absolute path: " .. path)
+      H.ok(type(entry.spec.text) == "string" and #entry.spec.text > 0,
+        path .. " has content")
+      H.ok(entry.origin:match("^services%.") ~= nil, path .. " says where it came from")
+    end
+  end)
+
+  H.it("never enables a unit that does not look like a unit", function()
+    local all = {}
+    for _, name in ipairs(Services.names()) do all[name] = { enable = true } end
+    local expansion = Services.expand(all)
+    local kinds = { service = true, socket = true, timer = true, path = true }
+    for unit, origin in pairs(expansion.units) do
+      local suffix = unit:match("%.([%a]+)$")
+      H.ok(suffix ~= nil and kinds[suffix] == true,
+        string.format("%s from %s is a unit name", unit, origin))
+    end
   end)
 end)

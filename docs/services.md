@@ -5,7 +5,7 @@ of which knows that turning one thing on means a package, a unit, a config
 file, a user and a firewall port — and wires all of them together so you write
 one line.
 
-arch-lua has the mechanism those modules are built on, and six services.
+arch-lua has the mechanism those modules are built on, and 34 services.
 
 ```lua
 services = {
@@ -41,22 +41,54 @@ Nothing new happens in the reconciler: the expansion happens in `lib/plan.lua`
 record all see ordinary packages, files, accounts and units. A service is not a
 special kind of state, it is a shorthand for declaring it.
 
-## The six
+## What ships
 
-| service | what it contributes |
+34 definitions, defaults shown (every one of them is an option you can turn
+off, and the `users` lists are empty unless you fill them):
+
+| service | contributes |
 |---|---|
-| `bluetooth` | `bluez`, `bluez-utils`; enables `bluetooth.service` |
-| `cups` | `cups`; enables `cups.socket`; `lpadmin` group, members from `users` |
-| `docker` | `docker`; enables `docker.socket`; `docker` group, members from `users` |
-| `openssh` | `openssh`; enables `sshd.service`; one drop-in from `port`, `permitRootLogin`, `passwordAuthentication`, `extraConfig` |
-| `syncthing` | `syncthing`; creates the `syncthing` system account; enables `syncthing@syncthing.service` |
-| `tailscale` | `tailscale`; enables `tailscaled.service`; warns that `tailscale up` is still manual |
+| `apache` | `apache`; `httpd.service` |
+| `avahi` | `avahi`, `nss-mdns`; `avahi-daemon.service` |
+| `bluetooth` | `bluez`, `bluez-utils`; `bluetooth.service` |
+| `caddy` | `caddy`; `caddy.service` |
+| `chrony` | `chrony`; `chronyd.service` |
+| `cronie` | `cronie`; `cronie.service` |
+| `cups` | `cups`; `cups.socket`; lpadmin (group) |
+| `docker` | `docker`, `docker-compose`; `docker.socket`; docker (group) |
+| `earlyoom` | `earlyoom`; `earlyoom.service` |
+| `flatpak` | `flatpak` |
+| `fstrim` | `fstrim.timer` |
+| `fwupd` | `fwupd`; `fwupd-refresh.timer` |
+| `libvirtd` | `libvirt`, `qemu-desktop`; `libvirtd.service`; libvirt (group) |
+| `mariadb` | `mariadb`; `mariadb.service` |
+| `networkmanager` | `networkmanager`; `NetworkManager.service` |
+| `nftables` | `nftables`; `nftables.service` |
+| `nginx` | `nginx`; `nginx.service` |
+| `openssh` | `openssh`; `sshd.service`; writes `/etc/ssh/sshd_config.d/50-arch-lua.conf` |
+| `paccache` | `pacman-contrib`; `paccache.timer` |
+| `php-fpm` | `php-fpm`; `php-fpm.service` |
+| `pipewire` | `pipewire`, `wireplumber`, `pipewire-pulse`, `pipewire-alsa`, `pipewire-jack` |
+| `podman` | `podman` |
+| `postgresql` | `postgresql`; `postgresql.service` |
+| `power-profiles-daemon` | `power-profiles-daemon`; `power-profiles-daemon.service` |
+| `redis` | `redis`; `redis.service` |
+| `reflector` | `reflector`; `reflector.timer` |
+| `sddm` | `sddm`; `sddm.service` |
+| `smartd` | `smartmontools`; `smartd.service` |
+| `syncthing` | `syncthing`; `syncthing@syncthing.service`; syncthing (account) |
+| `tailscale` | `tailscale`; `tailscaled.service` |
+| `tlp` | `tlp`; `tlp.service` |
+| `udisks2` | `udisks2`; `udisks2.service` |
+| `ufw` | `ufw`; `ufw.service` |
+| `zram` | `zram-generator`; writes `/etc/systemd/zram-generator.conf` |
 
-Each one is a single file in `lib/services/`, and each states the things it
+Each definition is one file in `lib/services/`, and each states the things it
 cannot do as a warning rather than leaving you to discover them: the docker
 group is root-equivalent, sshd with `PasswordAuthentication = false` refuses
 every login until keys exist, `tailscaled` is enabled but not logged in,
-Syncthing's web UI has no password until you set one.
+mariadb and postgresql need one `initdb`, `smartd` ships with `DEVICESCAN`
+commented out, ufw's policy is not a file arch-lua owns.
 
 ## Using it in a profile
 
@@ -150,7 +182,10 @@ copy between machines and profiles.
   `lib/services/syncthing.lua`, which uses the packaged template instead).
 - **No secrets.** `tailscale up`, Syncthing's GUI password and `sshd` keys are
   manual until the age/sops backend lands. Each service says so in a warning.
-- **Six, not twenty thousand.** A definition is cheap, but a service that is
+- **34, not twenty thousand.** A definition is cheap, but a service that is
   wrong is worse than one that is missing: each of these was written against
   what Arch actually ships, and none of them pretends to configure the
-  upstream application beyond its packaged defaults.
+  upstream application beyond its packaged defaults. Package-owned config
+  files (`/etc/nginx/nginx.conf`, `/etc/caddy/Caddyfile`, `/etc/tlp.d`, …)
+  are deliberately left to you, with a warning saying so — that is the line
+  between "arch-lua configures this" and "arch-lua owns this".

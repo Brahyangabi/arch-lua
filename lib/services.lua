@@ -43,7 +43,42 @@ local M = {}
 
 -- Load order is fixed so the option tree, `options` output and error messages
 -- are reproducible.
-M.BUILTIN = { "bluetooth", "cups", "docker", "openssh", "syncthing", "tailscale" }
+M.BUILTIN = {
+  "apache",
+  "avahi",
+  "bluetooth",
+  "caddy",
+  "chrony",
+  "cronie",
+  "cups",
+  "docker",
+  "earlyoom",
+  "flatpak",
+  "fstrim",
+  "fwupd",
+  "libvirtd",
+  "mariadb",
+  "networkmanager",
+  "nftables",
+  "nginx",
+  "openssh",
+  "paccache",
+  "php-fpm",
+  "pipewire",
+  "podman",
+  "postgresql",
+  "power-profiles-daemon",
+  "redis",
+  "reflector",
+  "sddm",
+  "smartd",
+  "syncthing",
+  "tailscale",
+  "tlp",
+  "udisks2",
+  "ufw",
+  "zram",
+}
 
 local registry = nil
 
