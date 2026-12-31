@@ -90,8 +90,8 @@ on stderr. Removal requires `archLua.prune = true`, minus `keepPackages`, minus
 
 When the profile declares both a repo and AUR packages, `pacman -Sl <repo>` is
 asked which of them the repo already ships — a profile that declares
-chaotic-aur and then builds `noctalia` from the AUR is doing the slow thing by
-accident, and the note says which declaration to move.
+chaotic-aur and then builds `zen-browser-bin` from the AUR is doing the slow
+thing by accident, and the note says which declaration to move.
 
 **repos** (`lib/backends/repos.lua`). A declared repository is three things: a
 stanza in `/etc/pacman.conf`, the keys that sign it, and a database pacman can

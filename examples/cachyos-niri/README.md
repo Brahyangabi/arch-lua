@@ -94,8 +94,11 @@ Two things deliberately not declared here: things you build yourself from a
 directory in your home (a launcher, a script — that is not a package), and AUR
 entries you have not verified exist under those exact names.
 
-`noctalia` is a **chaotic-aur** build, and `modules/repos.lua` declares that
-repo, so it is a pacman package rather than a hidden prerequisite:
+`modules/repos.lua` declares **chaotic-aur** because three media packages
+(`qimgv-git`, `zen-browser-bin`, `helium-browser-bin`) are AUR builds that repo
+already builds — declaring it turns "paru compiles them" into "pacman installs
+them". `noctalia` is *not* one of them: it is in **[extra]**, a plain package
+with nothing behind it but pacman.
 
 ```lua
 archLua.repos = {
@@ -112,7 +115,8 @@ archLua.repos = {
 in `/etc/pacman.conf`, and only then lets `pacman -Syu` read the new database.
 On this machine the repo is already configured by hand, so the block is not
 added — an existing `[chaotic-aur]` section is detected and left alone. Drop
-the module and `noctalia` has to move to `aurPackages`.
+the module and those three packages have to move back to `aurPackages`, where
+`paru` builds them instead.
 
 What this buys is *self-description*, not reproducibility: the same profile
 applied next month installs different builds, because chaotic-aur is a rolling

@@ -1,8 +1,12 @@
 -- modules/repos.lua -- pacman repositories beyond [core] and [extra].
 --
--- `noctalia` in modules/niri.lua is a chaotic-aur build. Declaring the repo
--- here is what makes that dependency visible instead of a fact about one
--- machine: `plan` shows the stanza, and a fresh install gets it back.
+-- `qimgv-git`, `zen-browser-bin` and `helium-browser-bin` (modules/media.lua)
+-- are AUR builds that chaotic-aur already builds. Declaring the repo here is
+-- what turns those three from "paru compiles them" into "pacman installs
+-- them", and a fresh install gets the repo back without a wiki page.
+--
+-- `noctalia` is *not* one of them: it is in [extra]. Nothing in this profile
+-- needs a third-party repo except those three packages.
 --
 -- The fingerprints are the chaotic-aur master keys, from chaotic-aur/keyring
 -- on GitHub (`master-keyids`). Importing a packager's subkey instead would

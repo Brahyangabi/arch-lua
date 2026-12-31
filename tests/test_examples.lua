@@ -107,6 +107,22 @@ H.describe("examples/cachyos-niri", function()
     H.ok(packages["pipewire"], "audio is declared")
     H.ok(packages["steam"], "gaming is declared")
     H.ok(not packages["nginx"], "the web stack stays off by default")
+    -- noctalia is an [extra] package, not an AUR build
+    H.ok(packages["noctalia"], "the shell is a repo package")
+  end)
+
+  H.it("puts in aurPackages only what a repo does not already build", function()
+    local built = evaluate()
+    local aur = {}
+    for _, pkg in ipairs(built.manifest.packages.aur) do aur[pkg] = true end
+
+    -- chaotic-aur builds these, and modules/repos.lua declares it
+    for _, pkg in ipairs({ "qimgv-git", "zen-browser-bin", "helium-browser-bin" }) do
+      H.ok(not aur[pkg], pkg .. " is a chaotic-aur package, not a build")
+    end
+    -- these are on neither Arch nor chaotic-aur
+    H.ok(aur["sklauncher-bin"], "sklauncher is a real AUR build")
+    H.ok(aur["equicord"], "equicord is a real AUR build")
   end)
 
   H.it("renders every managed file, including all ten KDL files", function()
