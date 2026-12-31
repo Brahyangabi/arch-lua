@@ -47,7 +47,58 @@ H.describe("examples/cachyos-niri", function()
     local keybinds = texts["/home/brahyan/.config/niri/keybinds.kdl"]
     H.ok(keybinds ~= nil, "keybinds.kdl is managed")
     H.contains(keybinds, 'Mod+Return { spawn "kitty"; }')
-    H.ok(not keybinds:match("[\r\n]%-%-"), "no Lua comments leaked into KDL")
+    H.contains(keybinds, 'Mod+B { spawn "helium"; }')
+    H.contains(keybinds, 'Mod+Shift+B { spawn "zen-browser"; }')
+
+    -- KDL has no "--" comments: a Lua comment leaking into a rendered file is
+    -- a syntax error in the user's compositor config, not a cosmetic bug
+    for path, text in pairs(texts) do
+      if path:match("%.kdl$") then
+        H.ok(not text:match("[\r\n]%-%-"), path .. " has a Lua comment")
+      end
+    end
+  end)
+
+  H.it("renders this machine's display and wallpaper", function()
+    local built = evaluate()
+    local byPath = {}
+    for _, file in ipairs(built.manifest.files) do byPath[file.path] = file.text end
+
+    local display = byPath["/home/brahyan/.config/niri/display.kdl"]
+    H.contains(display, 'output "eDP-1" {')
+    H.contains(display, 'mode "1920x1080@060.049"')
+    H.contains(display, "scale 1.2")
+
+    local autostart = byPath["/home/brahyan/.config/niri/autostart.kdl"]
+    H.contains(autostart, "find /home/brahyan/Wall -maxdepth 1 -type f | shuf -n 1")
+    H.contains(autostart, 'spawn-at-startup "waybar"')
+  end)
+
+  H.it("a fixed wallpaper replaces the random one", function()
+    local Eval = require("lib.eval")
+    local original = io.open(ROOT .. "/hosts/cachyos.lua", "r")
+    local source = original:read("a")
+    original:close()
+
+    local tmp = os.tmpname() .. "-wall"
+    os.execute("cp -r " .. ("'" .. ROOT .. "'") .. " " .. ("'" .. tmp .. "'"))
+    local patched = source:gsub('wallpaperDir = "/home/brahyan/Wall";',
+      'wallpaper = "/home/brahyan/Wall/one.png";')
+    H.ok(source ~= patched, "the test patched the host file")
+    local f = assert(io.open(tmp .. "/hosts/cachyos.lua", "w"))
+    f:write(patched)
+    f:close()
+
+    local result = Eval.evaluate({ root = tmp, entry = "flake-or-init.lua", host = "cachyos" })
+    local Plan = require("lib.plan")
+    local built = Plan.build(result.config, { host = result.host })
+    local text
+    for _, file in ipairs(built.manifest.files) do
+      if file.path:match("autostart%.kdl$") then text = file.text end
+    end
+    H.contains(text, '"-i" "/home/brahyan/Wall/one.png"')
+    H.ok(not text:find("shuf", 1, true), "no random pick when a file is given")
+    os.execute("rm -rf " .. ("'" .. tmp .. "'"))
   end)
 
   H.it("owns the niri files as the user, not as root", function()

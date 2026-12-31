@@ -11,6 +11,7 @@ return function(cfg)
       %s+Return { spawn "%s"; }
       %s+D { spawn "wofi --show drun"; }
       %s+B { spawn "%s"; }
+      %s+Shift+B { spawn "%s"; }
       %s+E { spawn "%s"; }
       %s+Q { close-window; }
       %s+Shift+E { quit; }
@@ -72,7 +73,7 @@ return function(cfg)
     }
   ]],
     n.modifier, n.terminal, n.modifier, n.modifier, n.browser, n.modifier,
-    n.fileManager, n.modifier, n.modifier, n.modifier, n.modifier,
+    n.altBrowser, n.modifier, n.fileManager, n.modifier, n.modifier, n.modifier, n.modifier,
     n.modifier, n.modifier, n.modifier, n.modifier, n.modifier, n.modifier,
     n.modifier, n.modifier, n.modifier, n.modifier, n.modifier,
     n.modifier, n.modifier, n.modifier, n.modifier, n.modifier, n.modifier,

@@ -48,6 +48,13 @@ M.int = mk{
   end,
 }
 
+M.float = mk{
+  name = "float",
+  check = function(v)
+    if type(v) ~= "number" then return "expected float, got " .. typeName(v) end
+  end,
+}
+
 M.port = mk{
   name = "port",
   check = function(v)

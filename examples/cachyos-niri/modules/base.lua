@@ -22,13 +22,23 @@ return {
     niri = {
       enable = { type = types.bool, default = true, description = "niri session: packages, config files, portal." },
       terminal = { type = types.str, default = "kitty", description = "Terminal spawned by Mod+Return." },
-      browser = { type = types.str, default = "zen-browser", description = "Browser spawned by Mod+B." },
+      browser = { type = types.str, default = "helium", description = "Browser spawned by Mod+B." },
+      altBrowser = { type = types.str, default = "zen-browser", description = "Second browser, Mod+Shift+B." },
       fileManager = { type = types.str, default = "kitty -e superfile", description = "File manager spawned by Mod+E." },
       keyboard = { type = types.str, default = "br", description = "xkb layout." },
       modifier = { type = types.enum({ "Mod", "Super", "Alt" }), default = "Mod", description = "niri Mod key." },
       gaps = { type = types.int, default = 8, description = "Gaps between windows." },
       termFont = { type = types.str, default = "JetBrainsMono Nerd Font", description = "Terminal font." },
-      wallpapers = { type = types.listOf(types.str), default = {}, description = "Wallpaper paths, in order." },
+
+      -- display: the panel niri should configure explicitly
+      output = { type = types.str, default = "eDP-1", description = "Connector name, see `niri msg outputs`." },
+      outputMode = { type = types.str, default = "1920x1080@060.049", description = "Mode string as niri reports it." },
+      outputScale = { type = types.float, default = 1.2, description = "Output scale factor." },
+
+      -- wallpapers: one file, or a random one from a directory per start
+      wallpaper = { type = types.str, default = "", description = "Explicit wallpaper file; empty means use wallpaperDir." },
+      wallpaperDir = { type = types.str, default = "/home/brahyan/Wall", description = "Directory to pick a random wallpaper from." },
+      randomWallpaper = { type = types.bool, default = true, description = "Pick a random wallpaper at startup." },
       extraConfig = { type = types.lines, default = "", description = "Appended to misc.kdl." },
     },
 

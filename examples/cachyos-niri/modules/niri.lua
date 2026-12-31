@@ -58,13 +58,14 @@ return {
       packages = lib.mkIf(function(cfg) return cfg.niri.enable end, {
         "niri", "xwayland-satellite", "xorg-xwayland",
         "seatd", "polkit", "xdg-desktop-portal-gnome", "xdg-desktop-portal-gtk",
+        -- noctalia for its widgets; the bar and launcher stay waybar + wofi
         "waybar", "wofi", "mako", "wl-clipboard", "grim", "slurp", "satty",
         "cliphist", "brightnessctl", "playerctl", "gammastep", "swayidle",
         "wlr-randr", "ydotool", "wmctrl", "hyprlock", "qt5-wayland", "qt6-wayland",
       }),
 
       aurPackages = lib.mkIf(function(cfg) return cfg.niri.enable end, {
-        "noctalia", "oniri", "swaylock-effects", "xwaylandvideobridge",
+        "noctalia", "oniri", "xwaylandvideobridge",
       }),
     },
 

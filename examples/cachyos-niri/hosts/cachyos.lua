@@ -30,9 +30,18 @@ return {
     niri = {
       enable = true;
       terminal = "kitty";
+      browser = "helium";
+      altBrowser = "zen-browser";
       keyboard = "br";
       gaps = 8;
-      wallpapers = { "/home/brahyan/Pictures/Wall/wall.png" };
+
+      output = "eDP-1";
+      outputMode = "1920x1080@060.049";
+      outputScale = 1.2;
+
+      -- ~/Wall has thousands of pictures: one random per session
+      wallpaperDir = "/home/brahyan/Wall";
+      randomWallpaper = true;
       extraConfig = lib.dedent([[
         // machine specific: this box has two displays, the second rotated
         // output "HDMI-A-1" { transform "90"; position x=1920 y=0; }

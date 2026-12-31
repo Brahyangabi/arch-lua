@@ -48,7 +48,8 @@ from inside a profile directory that has its own copy.
 | packages you own | `modules/packages.lua` (delete lines) or the feature module |
 | terminal, browser, gaps, keyboard layout | `niri.*` in `hosts/cachyos.lua` |
 | a keybind | `modules/files/niri/keybinds.lua` |
-| monitors | `modules/files/niri/display.kdl` — templates render `.kdl` files, so the *source* is `display.lua` |
+| monitors | `niri.output` / `outputMode` / `outputScale` in the host (defaults: `eDP-1`, `1920x1080@060.049`, 1.2) |
+| wallpapers | `niri.wallpaper` (one file) or `wallpaperDir` + `randomWallpaper` |
 | username | `USER`/`HOME` at the top of `modules/niri.lua` and `users.primary` |
 | turn off a whole feature | `gaming.enable = false` in the host |
 
@@ -63,6 +64,15 @@ Every one of them is generated from the options in `modules/base.lua`, so:
 
 Files under `~/.config` are written as root by `apply`, so `owner`/`group` are
 set to the user; that is why the templates set them explicitly.
+
+The wallpaper default is one random picture per session from `~/Wall`:
+
+```
+spawn-at-startup "sh" "-c" "swaybg -m fill -i "$(find /home/brahyan/Wall -maxdepth 1 -type f | shuf -n 1)""
+```
+
+`find | shuf` rather than a glob, so filenames with spaces survive. Set
+`niri.wallpaper` to a single path to pin one instead.
 
 ## Package names
 
