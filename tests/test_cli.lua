@@ -2,6 +2,10 @@ local H = require("harness")
 local Helpers = require("helpers")
 local Json = require("lib.json")
 
+local function quote(text)
+  return "'" .. text:gsub("'", "'\\''") .. "'"
+end
+
 H.describe("cli", function()
   H.it("plan --json emits a parseable manifest for the bundled host", function()
     local out, code = Helpers.cli("plan --json")
@@ -10,6 +14,31 @@ H.describe("cli", function()
     H.eq(m.host, "desktop")
     H.ok(#m.packages.explicit > 0, "packages should not be empty")
     H.ok(#m.files >= 3, "expected at least 3 managed files")
+  end)
+
+  H.it("runs through a symlink, and says so if the code is not there", function()
+    local dir = os.tmpname() .. "-bin"
+    os.execute("mkdir -p " .. quote(dir))
+    os.execute("ln -sf " .. quote(H.REPO .. "/bin/arch-lua") .. " " .. quote(dir .. "/arch-lua"))
+
+    local pipe = assert(io.popen(quote(H.LUA) .. " " .. quote(dir .. "/arch-lua") .. " version"))
+    local out = pipe:read("a")
+    local ok = pipe:close()
+    H.ok(ok, "the symlinked launcher exits 0")
+    H.contains(out, "arch-lua ")
+
+    -- the same file with nothing to find: a copy is not an install
+    local orphan = os.tmpname() .. "-orphan"
+    os.execute("mkdir -p " .. quote(orphan))
+    os.execute("cp " .. quote(H.REPO .. "/bin/arch-lua") .. " " .. quote(orphan .. "/arch-lua"))
+    local bad = assert(io.popen(quote(H.LUA) .. " " .. quote(orphan .. "/arch-lua") .. " version 2>&1"))
+    local why = bad:read("a")
+    local badOk = bad:close()
+    H.ok(not badOk, "a copy without lib/ fails")
+    H.contains(why, "cannot find lib/cli.lua")
+    H.contains(why, "point a symlink at it")
+
+    os.execute("rm -rf " .. quote(dir) .. " " .. quote(orphan))
   end)
 
   H.it("plan renders a human summary", function()

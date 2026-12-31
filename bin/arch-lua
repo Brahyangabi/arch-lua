@@ -3,6 +3,11 @@
 --
 -- This launcher only fixes up package.path (so `require("lib.*")` works both
 -- from a dev checkout and from /usr/lib/arch-lua) and hands over to the CLI.
+--
+-- It has to survive being reached through a symlink: `ln -s ~/arch-lua/bin/arch-lua
+-- ~/.local/bin/arch-lua` runs *that* name, and the interpreter reports the link,
+-- not the file it points at. When the directory next to the link has no lib/,
+-- the link is resolved before deciding where the code lives.
 
 local function dirOf(path)
   return path:match("^(.*)/[^/]*$") or "."
@@ -14,7 +19,38 @@ local function scriptPath()
   return "bin/arch-lua"
 end
 
-local binDir = dirOf(scriptPath())
+local function exists(path)
+  local f = io.open(path, "rb")
+  if f then
+    f:close()
+    return true
+  end
+  return false
+end
+
+--- Follow symlinks without requiring the posix library. `readlink -f` is in
+-- coreutils and busybox; when it is missing the original path is kept.
+local function realPath(path)
+  local quoted = "'" .. path:gsub("'", "'\\''") .. "'"
+  local pipe = io.popen("readlink -f " .. quoted .. " 2>/dev/null")
+  if not pipe then return nil end
+  local out = pipe:read("a") or ""
+  pipe:close()
+  out = out:gsub("%s+$", "")
+  if out == "" or out:sub(1, 1) ~= "/" then return nil end
+  return out
+end
+
+local script = scriptPath()
+local binDir = dirOf(script)
+
+-- cheap check first: the common case (a checkout or /usr/lib/arch-lua) needs
+-- no fork at all
+if not exists(dirOf(binDir) .. "/lib/cli.lua") then
+  local real = realPath(script)
+  if real then binDir = dirOf(real) end
+end
+
 local codeRoot = dirOf(binDir)
 
 package.path = table.concat({
@@ -23,6 +59,15 @@ package.path = table.concat({
   binDir .. "/?.lua",
   package.path,
 }, ";")
+
+if not exists(codeRoot .. "/lib/cli.lua") then
+  io.stderr:write(string.format(
+    "arch-lua: cannot find lib/cli.lua\n" ..
+    "  looked next to %s (code root %s)\n" ..
+    "  clone the repository and run bin/arch-lua from it, or point a symlink at it\n",
+    script, codeRoot))
+  os.exit(1)
+end
 
 local Cli = require("lib.cli")
 os.exit(Cli.main(arg, binDir))
