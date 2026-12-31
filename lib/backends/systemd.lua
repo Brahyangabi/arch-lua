@@ -33,6 +33,12 @@ end
 
 function M.detect(ctx, manifest)
   local state = { services = {} }
+  -- A directory with no /etc/systemd is not a system: enabling units there
+  -- would fail at every turn, so say so once and plan nothing.
+  if not Tools.isRealRoot(ctx) and not Tools.dirExists(ctx, "/etc/systemd") then
+    state.unavailable = string.format("no /etc/systemd in %s", tostring(ctx.rootDir))
+    return state
+  end
   for unit in pairs(manifest.systemd.services or {}) do
     state.services[unit] = isEnabled(ctx, unit)
   end
@@ -41,6 +47,10 @@ end
 
 function M.plan(ctx, manifest, state, opts)
   local actions = {}
+  if state.unavailable then
+    Tools.warn(ctx, "unit state unknown (%s); enablement is not planned", state.unavailable)
+    return actions
+  end
   local services = manifest.systemd.services or {}
   for _, unit in ipairs(U.sortedKeys(services)) do
     local spec = services[unit] or {}
@@ -59,7 +69,9 @@ function M.plan(ctx, manifest, state, opts)
       }
     end
   end
-  if #actions > 0 then
+  -- `systemctl --root=DIR daemon-reload` is rejected by systemd itself, and a
+  -- target root has no manager to reload anyway.
+  if #actions > 0 and Tools.isRealRoot(ctx) then
     table.insert(actions, 1, {
       backend = "systemd", op = "daemon-reload", priority = 59,
       command = "systemctl daemon-reload",

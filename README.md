@@ -138,7 +138,12 @@ arch-lua apply --root-dir /mnt/x   # rehearse into a directory, no root needed
 
 `apply --root-dir DIR` points the same code at a directory instead of `/`, which
 is how the test suite exercises it without root, and how you can rehearse a
-laptop profile from a rescue system. See `docs/apply.md`.
+laptop profile from a rescue system. The target is treated as a machine, never
+as a pretend filesystem: pacman gets `--root DIR --dbpath DIR/var/lib/pacman`
+and is skipped if that directory has no database of its own, `useradd`/`groupadd`
+get `--root DIR`, `systemctl` gets `--root=DIR` — so a rehearsal into `/tmp`
+cannot install packages or create accounts on the machine running it. See
+`docs/apply.md`.
 
 ### Flake-style selection
 

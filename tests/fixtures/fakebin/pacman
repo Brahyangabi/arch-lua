@@ -3,6 +3,9 @@
 echo "pacman $*" >> "$STATE/log"
 mkdir -p "$STATE"
 touch "$STATE/explicit" "$STATE/foreign" "$STATE/versions"
+# `--root DIR --dbpath DIR` is how a target machine is addressed; the fake
+# keeps its own state, so the flags only need to be skipped.
+while [ "$1" = "--root" ] || [ "$1" = "--dbpath" ]; do shift 2; done
 case "$1" in
   -Qqen) cat "$STATE/explicit"; exit 0 ;;
   -Qqem) cat "$STATE/foreign"; exit 0 ;;

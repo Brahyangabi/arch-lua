@@ -31,7 +31,19 @@ local function parseColonFile(content)
   return out
 end
 
+--- Accounts of a target root are managed with `--root`, never on the host:
+-- `apply --root-dir /mnt` must not add users to the machine running it.
+local function rootArgs(ctx)
+  if Tools.isRealRoot(ctx) then return {} end
+  return { "--root", ctx.rootDir }
+end
+
 function M.detect(ctx)
+  local state = { available = true }
+  -- No /etc means a staging directory, not a system: nothing to converge.
+  if not Tools.isRealRoot(ctx) and not Tools.dirExists(ctx, "/etc") then
+    return { available = false, reason = string.format("no /etc in %s", tostring(ctx.rootDir)) }
+  end
   local passwd = parseColonFile(Tools.readFile(ctx, "/etc/passwd"))
   local group = parseColonFile(Tools.readFile(ctx, "/etc/group"))
   local memberships = {}  -- user -> set of group names
@@ -54,15 +66,18 @@ function M.detect(ctx)
     if primary then addMembership(user, primary) end
   end
 
-  return {
-    passwd = passwd,
-    groups = group,
-    memberships = memberships,
-  }
+  state.passwd = passwd
+  state.groups = group
+  state.memberships = memberships
+  return state
 end
 
 function M.plan(ctx, manifest, state, opts)
   local actions = {}
+  if state.available == false then
+    Tools.warn(ctx, "account state unknown (%s); users and groups are not planned", state.reason)
+    return actions
+  end
   local declaredGroups = manifest.users.groups or {}
   local declaredUsers = manifest.users.users or {}
 
@@ -132,11 +147,14 @@ end
 
 function M.apply(ctx, action, opts)
   if action.op == "groupadd" then
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "groupadd", { action.group }))
+    local args = rootArgs(ctx)
+    args[#args + 1] = action.group
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "groupadd", args))
     if not ok then return false, "groupadd " .. action.group .. " failed: " .. out end
     return true, "added group " .. action.group
   elseif action.op == "useradd" then
-    local args = { "-m" }
+    local args = rootArgs(ctx)
+    args[#args + 1] = "-m"
     if action.spec.shell then
       args[#args + 1] = "-s"; args[#args + 1] = action.spec.shell
     end
@@ -152,13 +170,17 @@ function M.apply(ctx, action, opts)
     if not ok then return false, "useradd " .. action.user .. " failed: " .. out end
     return true, "added user " .. action.user
   elseif action.op == "usermod-groups" then
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "usermod",
-      { "-aG", table.concat(action.groups, ","), action.user }))
+    local args = rootArgs(ctx)
+    for _, a in ipairs({ "-aG", table.concat(action.groups, ","), action.user }) do
+      args[#args + 1] = a
+    end
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "usermod", args))
     if not ok then return false, "usermod failed: " .. out end
     return true, "added " .. action.user .. " to " .. table.concat(action.groups, ",")
   elseif action.op == "usermod-shell" then
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "usermod",
-      { "-s", action.shell, action.user }))
+    local args = rootArgs(ctx)
+    for _, a in ipairs({ "-s", action.shell, action.user }) do args[#args + 1] = a end
+    local ok, out = Tools.run(ctx, Tools.command(ctx, "usermod", args))
     if not ok then return false, "usermod -s failed: " .. out end
     return true, "shell for " .. action.user .. " set to " .. action.shell
   elseif action.op == "password" then

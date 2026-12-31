@@ -93,7 +93,10 @@ function Helpers.fakeTools(root)
     fh:close()
   end
   mkdirp(root .. "/etc")
-  mkdirp(root .. "/var/lib")
+  mkdirp(root .. "/etc/systemd/system")
+  -- a pacman database marks the directory as a real target, so package
+  -- actions are planned instead of skipped
+  mkdirp(root .. "/var/lib/pacman")
 
   local env = assert(io.open(toolsDir .. "/state.env", "w"))
   env:write(string.format('ROOT=%q\nSTATE=%q\n', root, stateDir))

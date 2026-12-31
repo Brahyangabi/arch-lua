@@ -15,6 +15,25 @@ local M = {}
 M.name = "pacman"
 M.priority = 20
 
+--- `--root-dir` must not become "install on the host anyway". When the context
+-- is not the live root, pacman is pointed at the target's own database; a
+-- target without one (a throwaway rehearsal directory) gets no package
+-- actions at all, with a note, instead of quietly using the host's db.
+local function targetArgs(ctx)
+  if Tools.isRealRoot(ctx) then return {} end
+  if not Tools.dirExists(ctx, "/var/lib/pacman") then return nil end
+  return { "--root", ctx.rootDir, "--dbpath", Tools.path(ctx, "/var/lib/pacman") }
+end
+
+local function pacman(ctx, args)
+  local extra = targetArgs(ctx)
+  if extra == nil then return nil end
+  local full = {}
+  for _, a in ipairs(extra) do full[#full + 1] = a end
+  for _, a in ipairs(args) do full[#full + 1] = a end
+  return Tools.command(ctx, "pacman", full)
+end
+
 local function parseList(out)
   local set, list = {}, {}
   for line in (out or ""):gmatch("[^\n]+") do
@@ -36,14 +55,19 @@ function M.detect(ctx)
     explicit = {}, explicitList = {},
     foreign = {}, foreignList = {},
   }
-  local ok, out = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Qqen" }))
+  local cmd = pacman(ctx, { "-Qqen" })
+  if not cmd then
+    state.reason = string.format("no pacman database in %s", tostring(ctx.rootDir))
+    return state
+  end
+  local ok, out = Tools.query(ctx, cmd)
   if not ok then
     state.reason = "pacman -Qqen failed (is this an Arch system?)"
     return state
   end
   state.available = true
   state.explicit, state.explicitList = parseList(out)
-  local okForeign, outForeign = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Qqem" }))
+  local okForeign, outForeign = Tools.query(ctx, pacman(ctx, { "-Qqem" }))
   if okForeign then state.foreign, state.foreignList = parseList(outForeign) end
   return state
 end
@@ -134,12 +158,12 @@ end
 function M.apply(ctx, action, opts)
   opts = opts or {}
   if action.op == "sync" then
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", { "-Syu", "--noconfirm" }))
+    local ok, out = Tools.run(ctx, pacman(ctx, { "-Syu", "--noconfirm" }))
     if not ok then return false, "pacman -Syu failed: " .. (out or "") end
     return true, "system upgraded (pacman -Syu)"
   elseif action.op == "install" then
     local args = withPackages({ "-S", "--needed", "--noconfirm" }, action.packages)
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", args))
+    local ok, out = Tools.run(ctx, pacman(ctx, args))
     if not ok then return false, "install failed: " .. (out or "") end
     return true, "installed " .. #action.packages .. " package(s)"
   elseif action.op == "remove" then
@@ -147,7 +171,7 @@ function M.apply(ctx, action, opts)
       return false, "refusing to remove packages without prune enabled"
     end
     local args = withPackages({ "-Rns", "--noconfirm" }, action.packages)
-    local ok, out = Tools.run(ctx, Tools.command(ctx, "pacman", args))
+    local ok, out = Tools.run(ctx, pacman(ctx, args))
     if not ok then return false, "remove failed: " .. (out or "") end
     return true, "removed " .. #action.packages .. " package(s)"
   elseif action.op == "aur" then
@@ -167,7 +191,9 @@ end
 --- Package versions, recorded into each generation so a rollback has something
 -- to aim at. Best effort: absent when pacman is absent.
 function M.versions(ctx)
-  local ok, out = Tools.query(ctx, Tools.command(ctx, "pacman", { "-Q" }))
+  local cmd = pacman(ctx, { "-Q" })
+  if not cmd then return {} end
+  local ok, out = Tools.query(ctx, cmd)
   if not ok then return nil end
   local versions = {}
   for line in out:gmatch("[^\n]+") do

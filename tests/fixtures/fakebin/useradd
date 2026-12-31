@@ -1,6 +1,8 @@
 #!/bin/sh
 . "$(dirname "$0")/state.env"
 echo "useradd $*" >> "$STATE/log"
+# the tools are addressed with --root DIR when the target is not the live root
+if [ "$1" = "--root" ]; then shift 2; fi
 mkdir -p "$ROOT/etc"
 touch "$ROOT/etc/passwd" "$ROOT/etc/group"
 name=""; shell="/bin/bash"; comment=""; groups=""
