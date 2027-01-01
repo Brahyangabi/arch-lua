@@ -368,9 +368,22 @@ function M.build(config, opts)
     userUnitSpecs[unit] = U.deepMerge(userUnitSpecs[unit] or {}, spec)
   end
 
+  -- Which input pins this manifest was built from. They are part of the
+  -- manifest (and therefore of its hash), so a generation records the commits
+  -- it was evaluated with, not just the config that came out.
+  local inputs
+  if opts.inputs and next(opts.inputs) ~= nil then
+    inputs = {}
+    for _, name in ipairs(U.sortedKeys(opts.inputs)) do
+      local pin = opts.inputs[name]
+      inputs[name] = { kind = pin.kind, rev = pin.rev, sha256 = pin.sha256 }
+    end
+  end
+
   local manifest = {
     schema = 3,
     host = archLua.hostName,
+    inputs = inputs,
     settings = {
       stateDir = setting(archLua.stateDir, "/var/lib/arch-lua", "stateDir"),
       runDir = setting(archLua.runDir, "/run/arch-lua", "runDir"),
@@ -459,6 +472,15 @@ function M.render(result, opts)
   if #enabledServices > 0 then
     line("")
     listLine("services", enabledServices)
+  end
+
+  if m.inputs and next(m.inputs) ~= nil then
+    line("")
+    for _, name in ipairs(U.sortedKeys(m.inputs)) do
+      local pin = m.inputs[name]
+      local where = pin.rev and pin.rev:sub(1, 8) or (pin.sha256 or ""):sub(1, 19)
+      line("  %-11s %s @ %s", "inputs", name, where)
+    end
   end
 
   line("")

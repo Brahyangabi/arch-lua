@@ -9,11 +9,11 @@ worth keeping. The store behind it is what Arch cannot give us.
 |---|---|---|
 | `flake.nix` | `flake-or-init.lua` | plain data: `default`, `hosts`, `inputs` |
 | outputs | `hosts` | each host is one evaluable profile |
-| `flake.lock` | `arch-lua.lock` | one entry per input, digest-pinned |
+| `flake.lock` | `arch-lua.lock` | spec digest + fetched commit + tree digest |
 | `nixos-rebuild switch --flake .#desktop` | `arch-lua plan .#desktop` | `apply` arrives with the reconciler |
-| `nix flake show` | `arch-lua flake` | default host, hosts, inputs, lock state |
-| `nix flake lock` | `arch-lua lock` | rewrites the lock from `inputs` |
-| `inputs.nixpkgs.url` | `inputs.archArchive` | Arch has no package set to fetch |
+| `nix flake show` | `arch-lua flake` | default host, hosts, inputs, pins |
+| `nix flake lock` | `arch-lua lock [--update]` | fetches, resolves, writes `resolved` |
+| `inputs.nixpkgs.url` | `inputs.shared` | a source tree, not a package set |
 
 ## Selecting a host
 
@@ -33,48 +33,142 @@ arch-lua: two different hosts were requested: 'desktop' (from the flake
 reference) and 'laptop' (from --host)
 ```
 
-## Inputs, and what "pinned" can honestly mean
+## Inputs: fetching, pinning, importing
 
-A flake locks inputs by content hash (`narHash`) because Nix can fetch and
-hash a source tree. Arch has nothing equivalent for packages: pacman is not
-content-addressed and the mirrors move. What this project can pin is:
+An input is another repository this profile reads from. Two kinds can be
+fetched, and one cannot:
+
+| written as | what it is | fetchable |
+|---|---|---|
+| `path:../shared` | a directory, copied | yes |
+| `git+file:///srv/shared`, `git+https://host/x.git` | a repository, checked out | yes |
+| `github:owner/repo` | the same, expanded to `https://github.com/owner/repo.git` | yes |
+| `https://archive.archlinux.org/repos` | a package mirror | **no** |
 
 ```lua
 -- flake-or-init.lua
 inputs = {
-  archArchive = {
-    url = "https://archive.archlinux.org/repos",
-    date = "2026-01-01",
-  },
+  shared = { url = "github:brahyangabi/cfg-shared", rev = "main" },
+  arch   = { url = "https://archive.archlinux.org/repos", date = "2026-01-01" },
 }
 ```
 
-`arch-lua lock` writes the digest of each input *specification*:
+`arch-lua lock` does three things per input: it resolves the ref to a commit
+(`git ls-remote`, or the `rev` itself when it is already a 40-hex id, which
+needs no network), it fetches that commit into the cache, and it records both
+what it resolved and a digest of the bytes that came back:
+
+```
+$ arch-lua lock
+kept     arch       https://archive.archlinux.org/repos
+                    not a source tree: pinned by its specification only
+pinned   shared     github:brahyangabi/cfg-shared#main
+                    3f2a1bc1 sha256:9c1f…e7
+```
 
 ```json
 {
   "version": 1,
   "inputs": {
-    "archArchive": {
-      "digest": "sha256:e7dcb85e...",
-      "spec": { "url": "https://archive.archlinux.org/repos", "date": "2026-01-01" }
+    "shared": {
+      "digest": "sha256:…",
+      "spec": { "url": "github:brahyangabi/cfg-shared", "rev": "main" },
+      "resolved": {
+        "kind": "git",
+        "rev": "3f2a1bc1…",
+        "sha256": "sha256:9c1f…e7",
+        "url": "https://github.com/brahyangabi/cfg-shared.git"
+      }
     }
   }
 }
 ```
 
-So today the lock defends against silent drift: change an input and `plan`
-tells you before it means anything.
+`digest` covers the *specification* (so a drifted input is visible without
+network); `resolved.sha256` covers the *bytes* (so the same commit can be
+re-fetched and checked, and a directory that changed under the pin is refused):
 
 ```
 $ arch-lua plan
-warning: arch-lua.lock is stale: archArchive (spec changed)
-  run: arch-lua lock
+arch-lua: hosts/t.lua: import 'input:work/modules/base.lua': input 'work':
+  path:/srv/work now yields sha256:eaca…efa, but arch-lua.lock records sha256:e917…03a
+  the source moved under the pin; run `arch-lua lock --update=work` to accept it
 ```
 
-When input fetching lands, each entry gains a `resolved` field with a content
-digest and the format does not need to change. Until then, claiming more would
-be lying about reproducibility, so the format says `digest`, not `narHash`.
+`arch-lua lock` on its own never follows a branch that moved: it keeps what is
+pinned. `--update` (all inputs) or `--update=NAME` (one) re-resolves.
+
+### Importing from an input
+
+```lua
+-- hosts/desktop.lua
+return {
+  imports = { "input:shared/modules/base.lua" },
+  ...
+}
+```
+
+A module that lives in an input is named by where it came from —
+`input:shared/modules/base.lua` — in `eval --defs`, in origins, and in error
+messages. Its own relative imports resolve inside that tree, so an input can
+have a `modules/` directory of its own.
+
+An input named in an import but not declared, or one that is not fetchable, is
+an error that says which:
+
+```
+arch-lua: hosts/t.lua: import 'input:sharedd/modules/base.lua': no input named 'sharedd'
+  declared inputs: shared
+```
+
+### Overriding one input
+
+```sh
+arch-lua plan --override-input shared=path:../shared-work
+arch-lua eval --override-input shared=git+file:///srv/shared
+```
+
+The override applies to that run only: the lock is neither consulted for that
+input nor rewritten, and a note says so on stderr. It is the flag for iterating
+on a shared module without committing, pinning, or touching anyone else's
+inputs.
+
+### Pins travel with the manifest
+
+`plan --json` and every generation record carry an `inputs` block:
+
+```json
+"inputs": {
+  "shared": { "kind": "git", "rev": "3f2a1bc1…", "sha256": "sha256:9c1f…e7" }
+}
+```
+
+It is part of the manifest, so it is part of the manifest hash: a generation
+says which commits the config was evaluated with, not only what came out of it.
+A profile with no inputs has no `inputs` key at all, so its hash does not move.
+
+```
+$ arch-lua plan
+  inputs      shared @ 3f2a1bc1
+```
+
+### Where fetched trees live
+
+`$ARCH_LUA_INPUTS_DIR`, else `$XDG_CACHE_HOME/arch-lua/inputs`, else
+`~/.cache/arch-lua/inputs` — one directory per input, keyed by commit (git) or
+by tree digest (a copied directory). Trees are content-only: `.git` is not part
+of one, so a clone and a copy of the same files digest identically.
+
+Fetching is the only side effect any read command has, it never touches the
+system, and `apply` on a machine without network still works from whatever the
+cache already holds. A `resolved` entry with no tree in the cache is therefore
+a state worth naming rather than a silent re-download:
+
+```
+$ arch-lua plan
+warning: input 'shared' is declared but never fetched
+  run: arch-lua lock
+```
 
 ## Bootstrapping
 

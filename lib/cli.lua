@@ -12,6 +12,7 @@ local Options = require("lib.options")
 local Modules = require("lib.modules")
 local FlakeRef = require("lib.flakeref")
 local Lock = require("lib.lock")
+local Inputs = require("lib.inputs")
 local Scaffold = require("lib.scaffold")
 local Tools = require("lib.tools")
 local Apply = require("lib.apply")
@@ -29,6 +30,9 @@ local VALUE_FLAGS = {
   ["root-dir"] = true, overwrite = true, keep = true,
 }
 
+-- Flags that may be given more than once become a list, in order.
+local REPEAT_FLAGS = { ["override-input"] = true }
+
 local USAGE = [==[
 arch-lua -- declarative Arch Linux, evaluated in Lua
 
@@ -45,8 +49,8 @@ commands:
   init [DIR]          create a working profile in DIR (default: .)
   eval                print the fully resolved config as JSON
   check               evaluate and report assertions/warnings
-  flake               show the entry file: default host, hosts, inputs, lock
-  lock                re-pin the entry file's `inputs` into arch-lua.lock
+  flake               show the entry file: default host, hosts, inputs, pins
+  lock                resolve and fetch `inputs`, pin them in arch-lua.lock
   options             list every declared option
   hosts               list hosts from flake-or-init.lua
   version             print the version
@@ -65,6 +69,9 @@ options:
   --diff              with `plan --json`: include the pending actions
   --defs              with `eval`: also show which module defined what
   --out FILE          write output to a file instead of stdout
+  --override-input NAME=URL
+                      use URL for input NAME in this run only (path:… or git+…);
+                      the lock is not consulted and not written
 
 apply options:
   --dry-run           compute and show the plan, change nothing
@@ -76,6 +83,10 @@ apply options:
   --force            overwrite an existing file
   --root-dir DIR      operate on DIR as if it were / (rehearsal, tests)
   --verbose           print every command that runs
+
+lock options:
+  --update            re-resolve every git ref and accept the new bytes
+  --update=NAME       re-resolve one input
 
 gc options:
   --keep N            how many generations to keep (default 10); the newest
@@ -105,12 +116,22 @@ local function parseArgs(argv)
     local a = argv[i]
     local key, val = a:match("^%-%-([%w%-]+)=(.*)$")
     if key then
-      flags[key] = val
+      if REPEAT_FLAGS[key] then
+        flags[key] = flags[key] or {}
+        table.insert(flags[key], val)
+      else
+        flags[key] = val
+      end
     elseif a:match("^%-%-") then
       key = a:sub(3)
       local nxt = argv[i + 1]
-      if VALUE_FLAGS[key] and nxt and not nxt:match("^%-%-") then
-        flags[key] = nxt
+      if (VALUE_FLAGS[key] or REPEAT_FLAGS[key]) and nxt and not nxt:match("^%-%-") then
+        if REPEAT_FLAGS[key] then
+          flags[key] = flags[key] or {}
+          table.insert(flags[key], nxt)
+        else
+          flags[key] = nxt
+        end
         i = i + 1
       else
         flags[key] = true
@@ -219,9 +240,78 @@ local function failAssertions(result)
     #result.assertions), 0)
 end
 
-local function reportLock(root, inputs)
+--- `--override-input NAME=URL`, the flag that swaps one input for this run.
+-- Returns name -> spec, and refuses a flag that names no input.
+local function parseOverrides(flags, inputs)
+  local raw = flags["override-input"]
+  if raw == nil then return {} end
+  if raw == true then
+    error("arch-lua: --override-input needs NAME=URL (for example "
+      .. "--override-input shared=path:../shared)", 0)
+  end
+  local list = type(raw) == "table" and raw or { raw }
+  local out = {}
+  for _, item in ipairs(list) do
+    local name, url = tostring(item):match("^([^=]+)=(.*)$")
+    if not name or url == "" then
+      error(string.format("arch-lua: --override-input '%s' is not NAME=URL", tostring(item)), 0)
+    end
+    if inputs[name] == nil then
+      local known = U.sortedKeys(inputs)
+      error(string.format(
+        "arch-lua: --override-input names '%s', which is not declared in the entry file's `inputs`%s",
+        name, #known > 0 and ("\n  declared inputs: " .. table.concat(known, ", ")) or ""), 0)
+    end
+    out[name] = { url = url }
+  end
+  return out
+end
+
+--- The pins a manifest should record: what the lock says each input resolved
+-- to. Never fetches, so `plan` stays usable on a machine with no network.
+local function inputPins(resolver)
+  local pins = {}
+  if not resolver then return pins end
+  for _, name in ipairs(resolver:names()) do
+    local pinned = resolver:pinned(name)
+    if pinned and pinned.sha256 then
+      pins[name] = { kind = pinned.kind, rev = pinned.rev, sha256 = pinned.sha256 }
+    end
+  end
+  return pins
+end
+
+--- Build the fetch-on-demand view of the entry file's inputs.
+local function inputResolver(root, entry, overrides)
+  local lock = Lock.read(root)
+  return Inputs.resolver({
+    root = root,
+    inputs = entry.inputs or {},
+    lock = lock,
+    overrides = overrides or {},
+  })
+end
+
+local function reportLock(root, inputs, resolver)
+  inputs = inputs or {}
+  if resolver then
+    for _, name in ipairs(U.sortedKeys(inputs)) do
+      if resolver:overridden(name) then
+        io.stderr:write(string.format(
+          "note: input '%s' overridden to %s for this run\n",
+          name, Inputs.describe(resolver:spec(name))))
+      end
+    end
+  end
   local status = Lock.check(root, inputs)
-  if status.status == "ok" then return end
+  if status.status == "ok" then
+    for _, name in ipairs(status.unfetched or {}) do
+      io.stderr:write(string.format(
+        "warning: input '%s' is declared but never fetched\n  run: arch-lua lock\n",
+        name))
+    end
+    return
+  end
   io.stderr:write("warning: " .. Lock.describe(status) .. "\n")
   io.stderr:write("  run: arch-lua lock\n")
 end
@@ -243,8 +333,14 @@ local function evaluate(flags, scriptDir, ref)
     host = entry.default or U.sortedKeys(entry.hosts)[1]
   end
 
-  local result = Eval.evaluate({ root = root, entry = entryName, host = host })
+  local entry = Modules.loadEntry(root, entryName)
+  local overrides = parseOverrides(flags, entry.inputs or {})
+  local resolver = inputResolver(root, entry, overrides)
+  local result = Eval.evaluate({
+    root = root, entry = entryName, host = host, inputs = resolver,
+  })
   result.root = root
+  result.inputs = resolver
   return result
 end
 
@@ -307,10 +403,10 @@ local commands = {}
 commands.plan = function(flags, scriptDir, positional)
   local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
   reportWarnings(result)
-  reportLock(result.root, result.entry.inputs)
+  reportLock(result.root, result.entry.inputs, result.inputs)
   failAssertions(result)
 
-  local built = Plan.build(result.config, { host = result.host })
+  local built = Plan.build(result.config, { host = result.host, inputs = inputPins(result.inputs) })
   for _, w in ipairs(built.warnings or {}) do
     io.stderr:write("warning: " .. w .. "\n")
   end
@@ -345,10 +441,10 @@ end
 commands.apply = function(flags, scriptDir, positional)
   local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
   reportWarnings(result)
-  reportLock(result.root, result.entry.inputs)
+  reportLock(result.root, result.entry.inputs, result.inputs)
   failAssertions(result)
 
-  local built = Plan.build(result.config, { host = result.host })
+  local built = Plan.build(result.config, { host = result.host, inputs = inputPins(result.inputs) })
   for _, w in ipairs(built.warnings or {}) do
     io.stderr:write("warning: " .. w .. "\n")
   end
@@ -861,7 +957,7 @@ end
 commands.eval = function(flags, scriptDir, positional)
   local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
   reportWarnings(result)
-  reportLock(result.root, result.entry.inputs)
+  reportLock(result.root, result.entry.inputs, result.inputs)
   failAssertions(result)
   if flags.json or not flags.defs then
     writeOut(Json.encode(result.config, { indent = 2 }), flags)
@@ -888,7 +984,7 @@ end
 commands.check = function(flags, scriptDir, positional)
   local result = evaluate(flags, scriptDir, FlakeRef.parse(positional[2]))
   reportWarnings(result)
-  reportLock(result.root, result.entry.inputs)
+  reportLock(result.root, result.entry.inputs, result.inputs)
   if #result.assertions > 0 then
     failAssertions(result)
   end
@@ -932,15 +1028,50 @@ commands.flake = function(flags, scriptDir, positional)
   local root = resolveRoot(flags, entryName, scriptDir, FlakeRef.parse(positional[2]))
   if not root then error("arch-lua: no config repo found (try 'arch-lua init')", 0) end
   local entry = Modules.loadEntry(root, entryName)
-  local status = Lock.check(root, entry.inputs)
+  local inputs = entry.inputs or {}
+  local overrides = parseOverrides(flags, inputs)
+  local resolver = inputResolver(root, entry, overrides)
+  local lock = Lock.read(root)
+  local status = Lock.check(root, inputs)
+  local cached = Inputs.cached(lock, root, inputs)
+
+  local rows = {}
+  for _, key in ipairs(U.sortedKeys(inputs)) do
+    local parsed = Inputs.parse(key, inputs[key], root)
+    local row = {
+      name = key,
+      spec = Inputs.describe(parsed),
+      fetchable = Inputs.fetchable(parsed),
+      overridden = resolver:overridden(key),
+    }
+    if row.fetchable then
+      local pinned = resolver:pinned(key)
+      if pinned then
+        row.rev = pinned.rev
+        row.sha256 = pinned.sha256
+        row.cached = cached[key] and true or false
+      end
+    end
+    rows[#rows + 1] = row
+  end
 
   if flags.json then
+    local encodedInputs = {}
+    for _, row in ipairs(rows) do
+      encodedInputs[#encodedInputs + 1] = {
+        name = row.name, spec = row.spec, fetchable = row.fetchable,
+        overridden = row.overridden, rev = row.rev, sha256 = row.sha256,
+        cached = row.cached,
+      }
+    end
     writeOut(Json.encode({
       entry = root .. "/" .. entryName,
       default = entry.default,
       hosts = entry.hosts,
-      inputs = entry.inputs or {},
-      lock = { status = status.status, detail = status.stale, reason = status.reason },
+      inputs = encodedInputs,
+      lock = { status = status.status, detail = status.stale,
+        reason = status.reason,
+        unfetched = (status.unfetched and #status.unfetched > 0) and status.unfetched or nil },
     }, { indent = 2 }), flags)
     return 0
   end
@@ -956,13 +1087,23 @@ commands.flake = function(flags, scriptDir, positional)
     first = false
   end
 
-  local inputNames = U.sortedKeys(entry.inputs or {})
-  if #inputNames == 0 then
+  if #rows == 0 then
     out[#out + 1] = string.format("%-9s %s", "inputs", "(none declared)")
   end
-  for _, name in ipairs(inputNames) do
-    out[#out + 1] = string.format("%-9s %s = %s", name == inputNames[1] and "inputs" or "",
-      name, Json.encode(entry.inputs[name]))
+  for i, row in ipairs(rows) do
+    out[#out + 1] = string.format("%-9s %s = %s", i == 1 and "inputs" or "",
+      row.name, row.spec)
+    local detail
+    if not row.fetchable then
+      detail = "pinned by its specification only (not a source tree)"
+    elseif row.rev then
+      detail = string.format("%s %s", row.rev:sub(1, 8), row.sha256)
+      detail = detail .. (row.cached and ", cached" or ", NOT in the cache")
+    else
+      detail = "not fetched yet (arch-lua lock)"
+    end
+    if row.overridden then detail = detail .. "  [overridden this run]" end
+    out[#out + 1] = string.format("%-9s   %s", "", detail)
   end
   out[#out + 1] = string.format("%-9s %s", "lock", Lock.describe(status))
   writeOut(table.concat(out, "\n"), flags)
@@ -974,10 +1115,78 @@ commands.lock = function(flags, scriptDir, positional)
   local root = resolveRoot(flags, entryName, scriptDir, FlakeRef.parse(positional[2]))
   if not root then error("arch-lua: no config repo found (try 'arch-lua init')", 0) end
   local entry = Modules.loadEntry(root, entryName)
-  local action = Lock.sync(root, entry.inputs or {})
-  local n = 0
-  for _ in pairs(entry.inputs or {}) do n = n + 1 end
-  writeOut(string.format("%s: %s (%d input%s)", Lock.FILE, action, n, n == 1 and "" or "s"), flags)
+  local inputs = entry.inputs or {}
+  local overrides = parseOverrides(flags, inputs)
+  local resolver = inputResolver(root, entry, overrides)
+
+  -- `--update` re-resolves every ref; `--update=NAME` re-resolves one.
+  local update = flags.update
+  if type(update) == "string" then
+    if inputs[update] == nil then
+      local known = U.sortedKeys(inputs)
+      error(string.format("arch-lua: --update names '%s', which is not a declared input%s",
+        update, #known > 0 and ("\n  declared inputs: " .. table.concat(known, ", ")) or ""), 0)
+    end
+    update = { [update] = true }
+  end
+
+  local ok, resolved = pcall(function() return resolver:record(update) end)
+  if not ok then
+    error(tostring(resolved):gsub("^arch%-lua: ", "arch-lua: "), 0)
+  end
+
+  local action = Lock.sync(root, inputs, resolved)
+  local count, specOnly, newPins = 0, 0, 0
+  for _, name in ipairs(U.sortedKeys(inputs)) do
+    count = count + 1
+    local parsed = Inputs.parse(name, inputs[name], root)
+    if not Inputs.fetchable(parsed) then
+      specOnly = specOnly + 1
+    elseif resolver:pinned(name) == nil or (type(update) == "table" and update[name]) then
+      newPins = newPins + 1
+    end
+  end
+
+  if flags.json then
+    writeOut(Json.encode({
+      file = Lock.FILE,
+      action = action,
+      inputs = resolved,
+    }, { indent = 2 }), flags)
+    return 0
+  end
+
+  local out = {}
+  for _, name in ipairs(U.sortedKeys(inputs)) do
+    local parsed = Inputs.parse(name, inputs[name], root)
+    local r = resolved[name]
+    if resolver:overridden(name) then
+      out[#out + 1] = string.format("%-8s %-10s %s", "kept", name, Inputs.describe(parsed))
+      out[#out + 1] = string.format("%-8s %-10s overridden for this run; the lock still pins "
+        .. "what was there before", "", "")
+    elseif not Inputs.fetchable(parsed) then
+      out[#out + 1] = string.format("%-8s %-10s %s", "kept", name, Inputs.describe(parsed))
+      out[#out + 1] = string.format("%-8s %-10s not a source tree: pinned by its "
+        .. "specification only", "", "")
+    elseif r then
+      out[#out + 1] = string.format("%-8s %-10s %s", "pinned", name, Inputs.describe(parsed))
+      if r.rev then
+        out[#out + 1] = string.format("%-8s %-10s %s %s", "", "", r.rev:sub(1, 8), r.sha256)
+      else
+        out[#out + 1] = string.format("%-8s %-10s %s", "", "", r.sha256)
+      end
+    end
+  end
+  if next(inputs) == nil then
+    out[#out + 1] = "no inputs declared"
+  end
+  local detail = {}
+  if newPins > 0 then detail[#detail + 1] = newPins .. " fetched" end
+  if specOnly > 0 then detail[#detail + 1] = specOnly .. " pinned by specification" end
+  out[#out + 1] = string.format("\n%s: %s (%d input%s%s)", Lock.FILE, action,
+    count, count == 1 and "" or "s",
+    #detail > 0 and (", " .. table.concat(detail, ", ")) or "")
+  writeOut(table.concat(out, "\n") .. "\n", flags)
   return 0
 end
 

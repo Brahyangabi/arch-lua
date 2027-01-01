@@ -85,10 +85,13 @@ change, no firewall, no secrets).
 
 - `types.submodule` so `files`, `users` and `systemd` get per-entry defaults and
   type checking (and typos in keys are caught during evaluation, not in the plan).
-- Extend `arch-lua.lock` (which already pins input *specs*) with content digests
-  and a `resolved` field once inputs are actually fetched: an Arch Linux Archive
-  date for repo packages, and package versions per generation. AUR stays
-  explicitly best-effort.
+- ✅ `arch-lua.lock` grew a `resolved` field: `lib/inputs.lua` fetches
+  `path:`/`git+`/`github:` inputs into a cache, pins the commit and the tree
+  digest, and refuses bytes that do not match the pin.
+  ✅ `imports = { "input:NAME/modules/x.lua" }` and
+  `--override-input NAME=URL`. An Arch Linux Archive date still has no content
+  digest (a mirror is not a source tree, and the lock says so instead of
+  pretending), and package versions per generation are recorded by rollback.
 - Secrets: `age`/`sops` behind a backend interface, decrypted at apply time to the
   target path, never logged, never in the manifest.
 - `PKGBUILD` installing to `/usr/lib/arch-lua` + `/usr/bin/arch-lua`, and

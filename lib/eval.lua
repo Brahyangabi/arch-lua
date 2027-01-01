@@ -373,7 +373,7 @@ function M.evaluate(opts)
     error("arch-lua: evaluate() needs opts.root", 2)
   end
   local entryName = opts.entry or "flake-or-init.lua"
-  local loaded = Modules.load(opts.root, entryName, opts.host)
+  local loaded = Modules.load(opts.root, entryName, opts.host, { inputs = opts.inputs })
   local lib = Lib.new(opts.root)
   loaded.lib = lib
 

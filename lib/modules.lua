@@ -104,6 +104,27 @@ local function validateModule(res, rel)
   return res
 end
 
+--- `input:NAME/relative/path` -- a module that lives in a fetched input.
+-- Returns absPath, nil or nil, err.
+local function resolveInputImport(inputs, spec)
+  local rest = spec:sub(7)
+  if rest == "" then
+    return nil, "import '" .. spec .. "': expected `input:NAME/path.lua`"
+  end
+  local name, rel = rest:match("^([^/]+)/?(.*)$")
+  if not name then
+    return nil, "import '" .. spec .. "': expected `input:NAME/path.lua`"
+  end
+  if not inputs then
+    return nil, "import '" .. spec .. "': inputs are not available here\n"
+      .. "  (imports from inputs work in `plan`, `apply`, `eval`, `check` and `flake`)"
+  end
+  local dir, err = inputs:tree(name)
+  if not dir then return nil, "import '" .. spec .. "': " .. tostring(err) end
+  if rel == "" or rel == "." then return dir end
+  return dir .. "/" .. rel
+end
+
 local function resolveImport(root, fromAbs, spec)
   local candidates = {}
   local function push(p)
@@ -160,7 +181,9 @@ end
 
 --- Load `host` and every module it imports, in evaluation order
 -- (imports first, then the importing module; duplicates appear once).
-function M.load(root, entryName, hostName)
+function M.load(root, entryName, hostName, opts)
+  opts = opts or {}
+  local inputs = opts.inputs
   local entry = M.loadEntry(root, entryName)
   local hostSpec = entry.hosts[hostName]
   if not hostSpec then
@@ -174,21 +197,40 @@ function M.load(root, entryName, hostName)
   local env = newEnv(lib, hostName)
   local modules, visited, stack = {}, {}, {}
 
+  --- A module inside an input is named by where it came from, not by a path
+  -- that walks out of the repo.
+  local function displayName(abs)
+    if inputs then
+      local name, rest = inputs:nameFor(abs)
+      if name then return "input:" .. name .. "/" .. rest end
+    end
+    return U.relativeTo(root, abs)
+  end
+
   local function load(abs)
     if visited[abs] then return end
     for i = 1, #stack do
       if stack[i] == abs then
         local chain = {}
-        for j = i, #stack do chain[#chain + 1] = U.relativeTo(root, stack[j]) end
-        chain[#chain + 1] = U.relativeTo(root, abs)
+        for j = i, #stack do chain[#chain + 1] = displayName(stack[j]) end
+        chain[#chain + 1] = displayName(abs)
         error("arch-lua: import cycle:\n  " .. table.concat(chain, "\n  -> "), 0)
       end
     end
     stack[#stack + 1] = abs
-    local rel = U.relativeTo(root, abs)
+    local rel = displayName(abs)
     local res = validateModule(loadChunk(abs, env, rel), rel)
     for _, spec in ipairs(res.imports or {}) do
-      local childAbs, tried = resolveImport(root, abs, spec)
+      local childAbs, tried
+      if spec:sub(1, 6) == "input:" then
+        local err
+        childAbs, err = resolveInputImport(inputs, spec)
+        if not childAbs then
+          error("arch-lua: " .. rel .. ": " .. tostring(err), 0)
+        end
+      else
+        childAbs, tried = resolveImport(root, abs, spec)
+      end
       if not childAbs then
         error(string.format(
           "arch-lua: %s: cannot resolve import '%s'\n  tried:\n    %s",

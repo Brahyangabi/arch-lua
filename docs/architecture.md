@@ -11,6 +11,8 @@ flake-or-init.lua          hosts = { desktop = "hosts/desktop.lua" }, default = 
         |
         v
 lib/modules.lua            follow `imports` depth-first, dedupe, detect cycles
+        |                  `input:NAME/...` resolves through lib/inputs.lua, so a
+        |                  module may live in another repository, fetched and pinned
         |                  -> modules in evaluation order (imports before importers)
         v
 lib/options.lua            collect every `options` table into one tree

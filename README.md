@@ -105,7 +105,7 @@ definition is one file and is expanded before the manifest is built, so
 | `check` | evaluate, run assertions, validate the manifest (catches a package declared twice) |
 | `options` | list every declared option with its type, default and origin |
 | `flake` | default host, hosts, inputs and lock state |
-| `lock` | re-pin `inputs` into `arch-lua.lock` |
+| `lock` | resolve and fetch `inputs`, pin commits + tree digests |
 | `hosts` | list hosts from `flake-or-init.lua` |
 | `version` | print the version |
 
@@ -173,9 +173,16 @@ arch-lua plan /srv/cfg#web # absolute path
 
 `flake-or-init.lua` plays the role of `flake.nix` (`default`, `hosts`, `inputs`),
 `arch-lua.lock` the role of `flake.lock`, and `arch-lua flake` / `arch-lua lock`
-the role of `nix flake show` / `nix flake lock`. What can honestly be pinned is
-the input *specification* — see `docs/flake.md` for why the lock says `digest`
-and not `narHash`.
+the role of `nix flake show` / `nix flake lock`.
+
+`inputs` really are fetched, pinned and importable: `path:`, `git+https://`,
+`git+file://` and `github:owner/repo` inputs are cloned into a cache, the lock
+records the commit *and* a digest of the bytes, and a module can
+`imports = { "input:shared/modules/base.lua" }` out of one. `arch-lua lock`
+never follows a branch that moved — `--update` does that — and
+`--override-input shared=path:../work` swaps one input for a single run. An Arch
+mirror is not a source tree, and the lock says `pinned by its specification
+only` rather than pretending otherwise.
 
 ## A real profile to start from
 
@@ -300,17 +307,17 @@ accepts a plain boolean or an option-path string (`lib.mkIf("services.sway.enabl
 
 ```
 flake-or-init.lua     entry point: hosts, default, inputs (the flake.nix role)
-arch-lua.lock         pinned input specs (the flake.lock role)
+arch-lua.lock         pinned input specs and fetched trees (flake.lock)
 hosts/desktop.lua     machine-specific overrides
 modules/base.lua      option surface + baseline (packages, files, users, systemd)
 modules/sway.lua      compositor module
 modules/files/        templates, loaded with lib.load()
 lib/                  the engine (options, types, merge, eval, plan, json, sha256,
-                      scaffold, flakeref, lock, tools, reconcile, apply,
-                      generations)
+                      scaffold, flakeref, lock, inputs, services, tools,
+                      reconcile, apply, generations)
 lib/backends/         repos, pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 204 checks, no framework
+tests/                plain-Lua tests: 284 checks, no framework
 tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 
