@@ -21,7 +21,12 @@ case "$1" in
       mv "$STATE/tmp" "$STATE/deps"
     done
     exit 0 ;;
-  -Syu)
+  -Syu|-Syyuu)
+    if [ -f "$STATE/sigfail" ]; then
+      echo 'error: package: signature from "Arch Linux <builds@archlinux.org>" is invalid'
+      echo 'Errors occurred, no packages were upgraded.'
+      exit 1
+    fi
     if [ -f "$STATE/conflict-sync" ]; then
       case " $* " in
         *" --overwrite "*) rm -f "$STATE/conflict-sync" ;;

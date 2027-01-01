@@ -201,6 +201,11 @@ return {
         default = {},
         description = "Packages never removed, even when prune is on.",
       },
+      archiveDate = {
+        type = types.str,
+        default = "",
+        description = "Pin every package to one Arch Linux Archive date (YYYY-MM-DD).",
+      },
       generationLimit = {
         type = types.int,
         default = 10,

@@ -89,9 +89,12 @@ change, no firewall, no secrets).
   `path:`/`git+`/`github:` inputs into a cache, pins the commit and the tree
   digest, and refuses bytes that do not match the pin.
   ✅ `imports = { "input:NAME/modules/x.lua" }` and
-  `--override-input NAME=URL`. An Arch Linux Archive date still has no content
-  digest (a mirror is not a source tree, and the lock says so instead of
-  pretending), and package versions per generation are recorded by rollback.
+  `--override-input NAME=URL`.
+  ✅ `archLua.archiveDate`: the package-level pin, in the profile, converged as a
+  dated `/etc/pacman.d/mirrorlist` and `pacman -Syyuu`.
+  An Arch Linux Archive date still has no content digest (a mirror is not a
+  source tree, and the lock says so instead of pretending), and package versions
+  per generation are recorded by rollback.
 - Secrets: `age`/`sops` behind a backend interface, decrypted at apply time to the
   target path, never logged, never in the manifest.
 - `PKGBUILD` installing to `/usr/lib/arch-lua` + `/usr/bin/arch-lua`, and

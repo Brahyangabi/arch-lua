@@ -76,7 +76,11 @@ function M.describe(action)
         action.repo.name)
     end
   elseif action.backend == "pacman" then
-    if op == "sync" then return "upgrade system (pacman -Syu)" end
+    if op == "sync" then
+      local text = "upgrade system (" .. (action.command or "pacman -Syu --noconfirm") .. ")"
+      if action.reason then text = text .. " -- " .. action.reason end
+      return text
+    end
     if op == "asexplicit" then
       return string.format("mark %d package(s) explicitly installed: %s",
         #action.packages, listSome(action.packages))

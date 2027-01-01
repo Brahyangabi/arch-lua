@@ -184,6 +184,68 @@ local function buildRepos(repos)
   return out
 end
 
+-- archLua.archiveDate ----------------------------------------------------
+--
+-- A rolling release has no version number, so "this machine is on 2026-11-01"
+-- has to be a date: the Arch Linux Archive keeps every package that was ever
+-- published, signed, under a dated copy of the repos. Pinning that date is the
+-- closest Arch gets to pinning a package set, and it is a property of the
+-- whole machine -- Arch does not support partial upgrades, so a date cannot
+-- mean "these three packages".
+
+local MONTH_DAYS = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+
+local function daysInMonth(month, year)
+  if month == 2 and (year % 4 == 0 and (year % 100 ~= 0 or year % 400 == 0)) then
+    return 29
+  end
+  return MONTH_DAYS[month]
+end
+
+local function buildArchiveDate(value)
+  if value == nil or value == "" then return nil end
+  if type(value) ~= "string" then
+    fail("archLua.archiveDate must be a date string like \"2026-11-01\", got %s",
+      type(value))
+  end
+  local year, month, day = value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)$")
+  local reason
+  if not year then
+    reason = "it is not YYYY-MM-DD"
+  else
+    year, month, day = tonumber(year), tonumber(month), tonumber(day)
+    if month < 1 or month > 12 then
+      reason = string.format("month %d does not exist", month)
+    elseif day < 1 or day > daysInMonth(month, year) then
+      reason = string.format("%04d-%02d has no day %d", year, month, day)
+    end
+  end
+  if reason then
+    fail("archLua.archiveDate = %q: %s\n" ..
+      "  write the date the snapshot was published, as YYYY-MM-DD " ..
+      "(https://archive.archlinux.org/repos/)", value, reason)
+  end
+  return value
+end
+
+local function archiveServer(date)
+  return "https://archive.archlinux.org/repos/"
+    .. (date:gsub("%-", "/")) .. "/$repo/os/$arch"
+end
+
+local function archiveMirrorlist(date)
+  return table.concat({
+    "# Written by arch-lua: this machine's packages come from the Arch Linux",
+    "# Archive at " .. date .. ", not from the moving mirrors.",
+    "#",
+    "# Change archLua.archiveDate in the profile (and run `arch-lua apply`),",
+    "# not this file: apply rewrites it. Arch does not support partial",
+    "# upgrades, so this date applies to every package in core, extra and",
+    "# multilib at once.",
+    "Server = " .. archiveServer(date),
+  }, "\n") .. "\n"
+end
+
 local function buildFile(path, spec, origin)
   if type(path) ~= "string" or path:sub(1, 1) ~= "/" then
     fail("files: key %q must be an absolute path", tostring(path))
@@ -333,6 +395,14 @@ function M.build(config, opts)
     warnings[#warnings + 1] = string.format("%s: %s", w.origin, w.message)
   end
 
+  local archiveDate = buildArchiveDate(archLua.archiveDate)
+  if archiveDate and config.files and config.files["/etc/pacman.d/mirrorlist"] ~= nil then
+    fail("archLua.archiveDate and files[\"/etc/pacman.d/mirrorlist\"] both claim " ..
+      "/etc/pacman.d/mirrorlist.\n" ..
+      "  archiveDate writes that file so the date has an effect; a managed copy of it " ..
+      "would fight the pin. Keep one of the two.")
+  end
+
   local repos = buildRepos(archLua.repos)
   if #repos > 0 and config.files and config.files["/etc/pacman.conf"] ~= nil then
     fail("archLua.repos and files[\"/etc/pacman.conf\"] both claim /etc/pacman.conf.\n"..
@@ -352,6 +422,19 @@ function M.build(config, opts)
     end
     files[#files + 1] = buildFile(path, entry.spec, entry.origin)
   end
+  if archiveDate then
+    files[#files + 1] = buildFile("/etc/pacman.d/mirrorlist",
+      { text = archiveMirrorlist(archiveDate), mode = "0644" }, "archLua.archiveDate")
+    if #repos > 0 then
+      local names = {}
+      for _, repo in ipairs(repos) do names[#names + 1] = repo.name end
+      warnings[#warnings + 1] = string.format(
+        "archLua.archiveDate pins the Arch mirrorlist only: %s keep their own " ..
+        "servers, so their packages move with those mirrors",
+        table.concat(names, ", "))
+    end
+  end
+
   table.sort(files, function(a, b) return a.path < b.path end)
 
   local userSpecs = mergeAccounts(services.users, users.users)
@@ -388,6 +471,7 @@ function M.build(config, opts)
       stateDir = setting(archLua.stateDir, "/var/lib/arch-lua", "stateDir"),
       runDir = setting(archLua.runDir, "/run/arch-lua", "runDir"),
       aurHelper = setting(archLua.aurHelper, "paru", "aurHelper"),
+      archiveDate = archiveDate,
       keep = archLua.keepPackages or {},
     },
     packages = buildPackages(archLua, services),
@@ -466,6 +550,12 @@ function M.render(result, opts)
       local trusted = repo.fingerprints and ("key " .. repo.fingerprints[1]) or "no key declared"
       line("    %-24s %s  (%s)", repo.name, where, trusted)
     end
+  end
+
+  local archiveDate = m.settings and m.settings.archiveDate
+  if archiveDate then
+    line("  %-11s %s  (whole machine: pacman -Syyuu, downgrades allowed)",
+      "snapshot", archiveDate)
   end
 
   local enabledServices = (m.services and m.services.enabled) or {}

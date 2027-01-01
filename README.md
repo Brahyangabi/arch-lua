@@ -138,6 +138,11 @@ arch-lua apply --root-dir /mnt/x   # rehearse into a directory, no root needed
   the stanza as a marked block in `/etc/pacman.conf`, imports and signs the
   keys, and only writes the stanza once the key is trusted — an untrusted repo
   in that file breaks every later `pacman -Syu`, not just ours.
+- **A date is a version.** `archLua.archiveDate = "2026-11-01"` points the
+  managed `/etc/pacman.d/mirrorlist` at `archive.archlinux.org` for that day and
+  syncs with `pacman -Syyuu`, so a machine can be rebuilt on the packages it was
+  known good with — including going back. Arch has no partial upgrades, so it
+  moves the whole machine; `plan` says so before anything runs.
 - **Additive by default.** Packages are installed, never removed, unless
   `archLua.prune = true` or `--prune`; `--no-remove` wins over both for one run,
   and `archLua.keepPackages` is never touched.
@@ -323,7 +328,7 @@ lib/                  the engine (options, types, merge, eval, plan, json, sha25
                       reconcile, apply, generations)
 lib/backends/         repos, pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 287 checks, no framework
+tests/                plain-Lua tests: 302 checks, no framework
 tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 

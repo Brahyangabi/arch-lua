@@ -18,6 +18,8 @@ return {
       runDir = { type = types.path, default = "/run/arch-lua", description = "the apply lock." },
       aurHelper = { type = types.str, default = "paru", description = "AUR helper to drive." },
       keepPackages = { type = types.listOf(types.package), default = {}, description = "never removed by prune." },
+      archiveDate = { type = types.str, default = "",
+        description = "Pin every package to one Arch Linux Archive date (YYYY-MM-DD); \"\" for the live mirrors." },
     },
     files = { type = types.attrsOf(types.attrs), default = {}, description = "path -> { text, mode, owner, group }." },
     users = {

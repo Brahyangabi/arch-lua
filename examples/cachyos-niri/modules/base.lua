@@ -14,6 +14,8 @@ return {
       aurHelper = { type = types.str, default = "paru", description = "AUR helper for aurPackages." },
       prune = { type = types.bool, default = false, description = "Remove explicit packages that are not declared. Off: additive." },
       keepPackages = { type = types.listOf(types.package), default = {}, description = "Never removed, even with prune on." },
+      archiveDate = { type = types.str, default = "",
+        description = "Pin every package to one Arch Linux Archive date (YYYY-MM-DD); \"\" for the live mirrors." },
       repos = { type = types.attrs, default = {}, description = "Extra pacman repositories (name -> servers/include/fingerprints), converged before packages." },
       stateDir = { type = types.path, default = "/var/lib/arch-lua", description = "Generations and backups." },
       runDir = { type = types.path, default = "/run/arch-lua", description = "Lock and staging." },

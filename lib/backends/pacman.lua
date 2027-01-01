@@ -90,9 +90,64 @@ function M.plan(ctx, manifest, state, opts)
   opts = opts or {}
   local actions = {}
 
+  -- An archive pin is a statement about *where packages come from*, so a date
+  -- that moved has to converge even when nothing else did: the whole system
+  -- moves to the new snapshot, downgrades included. `-yy` re-reads every
+  -- database (the URL changed under pacman) and `-uu` allows going backwards,
+  -- which plain `-Syu` refuses. None of that needs the local database, so it is
+  -- decided before the "can we see the packages" question below.
+  local archive = manifest.settings and manifest.settings.archiveDate
+  local previousArchive = opts.previous and opts.previous.settings
+    and opts.previous.settings.archiveDate
+  local pinMoved = archive ~= previousArchive
+  local pinNote = nil
+  if archive and previousArchive and archive ~= previousArchive then
+    pinNote = string.format("the snapshot moved from %s to %s", previousArchive, archive)
+  elseif archive and not previousArchive and opts.previous then
+    pinNote = "this machine was not pinned to a snapshot before"
+  elseif previousArchive and not archive then
+    pinNote = string.format("the snapshot pin (%s) was removed", previousArchive)
+  end
+
+  -- Moving a pin is not a package selection, it is a change of warehouse: the
+  -- whole machine moves at once (Arch has no partial upgrades), and if the new
+  -- date is older than the old one, everything newer than it moves *back*.
+  if pinMoved and archive and opts.previous then
+    if previousArchive and archive < previousArchive then
+      Tools.warn(ctx,
+        "the snapshot moved backwards: %s -> %s, so every package newer than " ..
+        "that date is downgraded at once (pacman -Syyuu); Arch has no partial " ..
+        "upgrades, and this is the only supported way to go back", previousArchive, archive)
+    else
+      Tools.warn(ctx,
+        "the machine is pinned to the %s snapshot: packages come from " ..
+        "archive.archlinux.org, not from the live mirrors, until the date changes", archive)
+    end
+  end
+
+  local function considerSync(willChange)
+    -- pacman can only be pointed at a target that has a database; a rehearsal
+    -- directory has none, and an upgrade of nothing is not a plan
+    if targetArgs(ctx) == nil then return end
+    if (willChange or pinMoved) and not opts.noUpgrade then
+      local args = archive and "-Syyuu" or "-Syu"
+      local action = {
+        backend = "pacman", op = "sync", priority = 10,
+        command = "pacman " .. args .. " --noconfirm",
+        upgradeArgs = { args, "--noconfirm" },
+        archive = archive,
+      }
+      if pinNote and not willChange then action.reason = pinNote end
+      actions[#actions + 1] = action
+    end
+  end
+
   if not state.available then
     Tools.warn(ctx, "package state unknown (%s); package changes are not planned",
       tostring(state.reason))
+    -- the snapshot is still real: its URL does not depend on what is installed,
+    -- and a pinned machine that skips the sync silently stays behind
+    considerSync(false)
     return actions
   end
 
@@ -209,12 +264,7 @@ function M.plan(ctx, manifest, state, opts)
   end
 
   local willChange = #missing + #missingAur + #extra > 0
-  if willChange and not opts.noUpgrade then
-    actions[#actions + 1] = {
-      backend = "pacman", op = "sync", priority = 10,
-      command = "pacman -Syu --noconfirm",
-    }
-  end
+  considerSync(willChange)
   if #promotes > 0 then
     actions[#actions + 1] = {
       backend = "pacman", op = "asexplicit", priority = 15,
@@ -271,6 +321,16 @@ local function conflictMessage(out, verb)
     verb or "install", #paths, table.concat(paths, ", "), paths[1] .. "*")
 end
 
+--- Does pacman's output look like a signature/keyring problem?
+local function signatureTrouble(out)
+  if not out then return false end
+  local lowered = out:lower()
+  return lowered:find("signature", 1, true) ~= nil
+    or lowered:find("invalid or corrupted package", 1, true) ~= nil
+    or lowered:find("unknown trust", 1, true) ~= nil
+    or lowered:find("keyring", 1, true) ~= nil
+end
+
 local function withPackages(base, packages)
   local args = {}
   for i, a in ipairs(base) do args[i] = a end
@@ -281,7 +341,10 @@ end
 function M.apply(ctx, action, opts)
   opts = opts or {}
   if action.op == "sync" then
-    local args = { "-Syu", "--noconfirm" }
+    local args = {}
+    for _, a in ipairs(action.upgradeArgs or { "-Syu", "--noconfirm" }) do
+      args[#args + 1] = a
+    end
     if opts.overwrite then
       args[#args + 1] = "--overwrite"
       args[#args + 1] = opts.overwrite
@@ -290,9 +353,22 @@ function M.apply(ctx, action, opts)
     if not ok then
       local explained = conflictMessage(out or "", "upgrade")
       if explained then return false, explained end
-      return false, "pacman -Syu failed: " .. (out or "")
+      if action.archive and signatureTrouble(out) then
+        -- The mirrorlist points at dated directories, signed by whatever key
+        -- was current *then*. A key revoked since cannot verify them, so the
+        -- snapshot needs the keyring from inside it, not today's.
+        return false, "pacman " .. args[1] .. " failed: " .. (out or "") ..
+          "\n  this is the " .. action.archive .. " snapshot: its packages carry the signatures " ..
+          "of that date, and a key revoked since is still revoked.\n" ..
+          "  build the keyring from the snapshot before downgrading: " ..
+          "pacman -Sy archlinux-keyring\n" ..
+          "  if that key is gone for good, only SigLevel = Optional lets the package in " ..
+          "-- knowingly, for that snapshot alone"
+      end
+      return false, "pacman " .. args[1] .. " failed: " .. (out or "")
     end
-    return true, "system upgraded (pacman -Syu)"
+    return true, "system upgraded (pacman "
+      .. (action.upgradeArgs or { "-Syu" })[1] .. ")"
   elseif action.op == "asexplicit" then
     local args = withPackages({ "-D", "--asexplicit", "--noconfirm" }, action.packages)
     local ok, out = Tools.run(ctx, pacman(ctx, args))

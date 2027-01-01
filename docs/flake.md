@@ -15,6 +15,25 @@ worth keeping. The store behind it is what Arch cannot give us.
 | `nix flake lock` | `arch-lua lock [--update]` | fetches, resolves, writes `resolved` |
 | `inputs.nixpkgs.url` | `inputs.shared` | a source tree, not a package set |
 
+## What a lock does not pin
+
+A lock pins the *inputs*: which commit of `shared` was read, down to a tree
+digest. It says nothing about what came out of the Arch mirrors on the day the
+machine was built. Those are different promises, and both are needed:
+
+| question | answer | where |
+|---|---|---|
+| which profile text was evaluated? | a commit, or a tree digest | `arch-lua.lock` |
+| which packages were on the machine? | `pacman -Q` at that generation | `generations/NNNN.json` |
+| which packages *will* a rebuild get? | the live mirrors, unless pinned | `archLua.archiveDate` |
+
+So `archLua.archiveDate = "2026-11-01"` is the package-level counterpart of the
+lock: the lock makes the *description* reproducible, the date makes the
+*contents* reproducible (see `docs/apply.md`). Neither replaces the other, and
+in Nix terms the lock is closer to `flake.lock`'s nixpkgs commit than
+`system.stateVersion` is — the latter marks which release's conventions apply to
+your data, and is never a package pin.
+
 ## Selecting a host
 
 ```sh

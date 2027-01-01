@@ -71,7 +71,9 @@ numbers are deliberate:
 ## Backends
 
 **pacman** (`lib/backends/pacman.lua`). Sync runs once, first, and only when
-there is something to install, remove or `--no-upgrade` is absent.
+there is something to install, remove or `--no-upgrade` is absent — or when the
+snapshot date moved (see below), because that changes where every package comes
+from even if nothing else in the profile did.
 
 Three sets are read, not two: `-Qqen` (explicit), `-Qqem` (foreign/AUR) and
 `-Qq` (everything installed). The third one matters because a package that is
@@ -100,6 +102,57 @@ When the profile declares both a repo and AUR packages, `pacman -Sl <repo>` is
 asked which of them the repo already ships — a profile that declares
 chaotic-aur and then builds `zen-browser-bin` from the AUR is doing the slow
 thing by accident, and the note says which declaration to move.
+
+## Snapshots: `archLua.archiveDate`
+
+A rolling release has no version number, so "this machine is on 2026-11-01" can
+only be a date. In the profile:
+
+```lua
+archLua = {
+  archiveDate = "2026-11-01",   -- "" (the default) means the live mirrors
+}
+```
+
+`Plan.build` turns that into one managed file, `/etc/pacman.d/mirrorlist`:
+
+```
+Server = https://archive.archlinux.org/repos/2026/11/01/$repo/os/$arch
+```
+
+The `[core]`/`[extra]`/`[multilib]` stanzas already `Include` that file, so the
+date takes effect without `pacman.conf` being rewritten, and `files` and
+`archiveDate` cannot both own it (that is a build error, not a precedence
+rule). `plan` prints it as:
+
+```
+  snapshot    2026-11-01  (whole machine: pacman -Syyuu, downgrades allowed)
+```
+
+Three consequences are deliberate:
+
+- **`-Syyuu`, not `-Syu`.** `-yy` re-reads every database because the URL
+  underneath pacman changed; `-uu` is what makes going *back* possible at all,
+  since `-Syu` only ever moves forward. Both flags are chosen from the action,
+  so a generation records exactly which command ran.
+- **All or nothing.** Arch has no partial upgrades: a snapshot is the whole
+  machine at that date, so moving the date moves every package — including
+  downgrades — in one transaction. Moving it *backwards* is announced before
+  anything runs, and someone has to say `--yes`.
+- **It pins Arch, not everything.** A third-party repo (chaotic-aur and friends)
+  keeps its own servers, so its packages move with those mirrors. The profile
+  gets a warning naming them, because "pinned" would otherwise be a promise the
+  file cannot keep.
+
+The one thing a snapshot cannot fix on its own is age: the packages carry the
+signatures of that date, and a key revoked since is still revoked. When a sync
+fails on a signature, `apply` says so in those terms and points at building the
+keyring from the snapshot first; `SigLevel = Optional` is named as the
+deliberate, snapshot-only way out rather than silently turning verification off.
+
+The bigger pin — recording each package's exact version and hash in the
+generation and refusing to roll back to something unverifiable — is the next
+layer, and belongs to `arch-lua rollback`, not to the mirrorlist.
 
 **repos** (`lib/backends/repos.lua`). A declared repository is three things: a
 stanza in `/etc/pacman.conf`, the keys that sign it, and a database pacman can
