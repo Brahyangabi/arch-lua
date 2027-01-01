@@ -1,0 +1,23 @@
+{
+  "inputs": {
+    "arch": {
+      "digest": "sha256:62dd5628d3a20aacdfcc6e8d6f2b83236bf2435c1d8a3d9bd72dc2d6cb5710d1",
+      "spec": {
+        "date": "2026-12-01",
+        "url": "https://archive.archlinux.org/repos"
+      }
+    },
+    "shared": {
+      "digest": "sha256:0e5a9bca46a79e07156db0da1455b5e1dac9ef7aadaed66555a3d273cde29996",
+      "resolved": {
+        "kind": "path",
+        "sha256": "sha256:b9e3c57a4ef994747e0794cb19394d105d91d780937402c7c0fae8b252df742b",
+        "url": "../shared"
+      },
+      "spec": {
+        "url": "path:../shared"
+      }
+    }
+  },
+  "version": 1
+}

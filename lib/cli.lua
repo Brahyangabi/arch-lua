@@ -273,9 +273,9 @@ local function inputPins(resolver)
   local pins = {}
   if not resolver then return pins end
   for _, name in ipairs(resolver:names()) do
-    local pinned = resolver:pinned(name)
-    if pinned and pinned.sha256 then
-      pins[name] = { kind = pinned.kind, rev = pinned.rev, sha256 = pinned.sha256 }
+    local pin = resolver:current(name)
+    if pin and pin.sha256 then
+      pins[name] = { kind = pin.kind, rev = pin.rev, sha256 = pin.sha256 }
     end
   end
   return pins
@@ -1096,8 +1096,9 @@ commands.flake = function(flags, scriptDir, positional)
     local detail
     if not row.fetchable then
       detail = "pinned by its specification only (not a source tree)"
-    elseif row.rev then
-      detail = string.format("%s %s", row.rev:sub(1, 8), row.sha256)
+    elseif row.sha256 then
+      detail = row.rev and string.format("%s %s", row.rev:sub(1, 8), row.sha256)
+        or row.sha256
       detail = detail .. (row.cached and ", cached" or ", NOT in the cache")
     else
       detail = "not fetched yet (arch-lua lock)"
@@ -1136,14 +1137,22 @@ commands.lock = function(flags, scriptDir, positional)
   end
 
   local action = Lock.sync(root, inputs, resolved)
-  local count, specOnly, newPins = 0, 0, 0
+  local count, specOnly, newPins, rePins = 0, 0, 0, 0
   for _, name in ipairs(U.sortedKeys(inputs)) do
     count = count + 1
     local parsed = Inputs.parse(name, inputs[name], root)
     if not Inputs.fetchable(parsed) then
       specOnly = specOnly + 1
-    elseif resolver:pinned(name) == nil or (type(update) == "table" and update[name]) then
-      newPins = newPins + 1
+    elseif resolver:overridden(name) then
+      -- neither: the override did not touch the lock
+    else
+      local was = resolver:pinned(name)
+      local now = resolved[name]
+      if not was then
+        newPins = newPins + 1
+      elseif now and was.sha256 ~= now.sha256 then
+        rePins = rePins + 1
+      end
     end
   end
 
@@ -1182,6 +1191,7 @@ commands.lock = function(flags, scriptDir, positional)
   end
   local detail = {}
   if newPins > 0 then detail[#detail + 1] = newPins .. " fetched" end
+  if rePins > 0 then detail[#detail + 1] = rePins .. " re-pinned" end
   if specOnly > 0 then detail[#detail + 1] = specOnly .. " pinned by specification" end
   out[#out + 1] = string.format("\n%s: %s (%d input%s%s)", Lock.FILE, action,
     count, count == 1 and "" or "s",

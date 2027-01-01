@@ -225,7 +225,7 @@ H.describe("inputs/fetch", function()
       local _, err = second:resolve("work", {})
       H.ok(err ~= nil, "the digest no longer matches the pin")
       H.contains(err, "the source moved under the pin")
-      H.contains(err, "--update=work")
+      H.contains(err, "run `arch-lua lock`")
     end)
   end)
 

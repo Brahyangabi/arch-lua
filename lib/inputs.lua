@@ -285,6 +285,7 @@ function M.resolver(opts)
     parsed = {},
     notes = {},
     fetched = {},
+    resolvedNow = {},
   }, Resolver)
 
   for name, spec in pairs(self.inputs) do
@@ -322,6 +323,15 @@ function Resolver:pinned(name)
   return entry.resolved
 end
 
+--- What this run knows about NAME: the lock's pin, or what an override
+-- fetched. This is what a manifest records, so an overridden apply still says
+-- which bytes it used.
+function Resolver:current(name)
+  local pinned = self:pinned(name)
+  if pinned then return pinned end
+  return self.resolvedNow[name]
+end
+
 --- Fetch and record one input. Returns resolved | nil, err.
 -- `opts.update` ignores what the lock says and re-resolves the ref.
 function Resolver:resolve(name, opts)
@@ -350,8 +360,10 @@ function Resolver:resolve(name, opts)
     local ok, digest = pcall(M.digestTree, dest)
     if ok and (not pinned or not pinned.sha256 or digest == pinned.sha256) then
       self.fetched[name] = dest
-      return { kind = parsed.kind, rev = rev, sha256 = digest, dir = dest,
+      local resolved = { kind = parsed.kind, rev = rev, sha256 = digest, dir = dest,
         url = parsed.location or parsed.url, cached = true }
+      self.resolvedNow[name] = resolved
+      return resolved
     end
     os.execute("rm -rf " .. q(dest))
   end
@@ -365,10 +377,13 @@ function Resolver:resolve(name, opts)
   -- the whole point: the bytes must be the bytes that were pinned
   if pinned and pinned.sha256 and digest ~= pinned.sha256 then
     os.execute("rm -rf " .. q(staging))
+    local fix = parsed.kind == "path"
+      and "run `arch-lua lock` (a directory has no ref to update; locking re-pins it)"
+      or string.format("run `arch-lua lock --update=%s`", name)
     return nil, string.format(
       "input '%s': %s now yields %s, but arch-lua.lock records %s\n"
-      .. "  the source moved under the pin; run `arch-lua lock --update=%s` to accept it",
-      name, M.describe(parsed), digest, pinned.sha256, name)
+      .. "  the source moved under the pin; %s",
+      name, M.describe(parsed), digest, pinned.sha256, fix)
   end
 
   local finalKey = keyFor(rev, digest)
@@ -382,8 +397,10 @@ function Resolver:resolve(name, opts)
     end
   end
   self.fetched[name] = final
-  return { kind = parsed.kind, rev = rev, sha256 = digest, dir = final,
+  local resolved = { kind = parsed.kind, rev = rev, sha256 = digest, dir = final,
     url = parsed.location or parsed.url, cached = false }
+  self.resolvedNow[name] = resolved
+  return resolved
 end
 
 --- The directory of one input's tree, fetching it if it is not cached yet.
@@ -428,7 +445,11 @@ function Resolver:record(update)
       local entry = self.lock and self.lock.inputs and self.lock.inputs[name] or nil
       if entry and entry.resolved then out[name] = entry.resolved end
     elseif M.fetchable(parsed) then
+      -- A copied directory has no upstream ref: `lock` re-pins what is there
+      -- now, because that is the only thing it *can* mean. A git input keeps
+      -- its commit until someone says `--update`.
       local wantUpdate = update == true or (type(update) == "table" and update[name] == true)
+        or parsed.kind == "path"
       local resolved = self:resolve(name, { update = wantUpdate })
       if resolved then
         out[name] = {

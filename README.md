@@ -184,6 +184,12 @@ never follows a branch that moved — `--update` does that — and
 mirror is not a source tree, and the lock says `pinned by its specification
 only` rather than pretending otherwise.
 
+`examples/flakes/` is the smallest complete one: a profile in `cfg/` that
+imports two modules out of an input in `shared/`, with the lock committed so the
+pinned bytes are visible. Its README walks through `flake`, `plan`, re-locking
+after an edit, `--override-input`, and the one-line change that turns the
+directory into `github:you/that-repo`.
+
 ## A real profile to start from
 
 `examples/cachyos-niri/` is a complete profile for one workstation — CachyOS,
@@ -317,7 +323,7 @@ lib/                  the engine (options, types, merge, eval, plan, json, sha25
                       reconcile, apply, generations)
 lib/backends/         repos, pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 284 checks, no framework
+tests/                plain-Lua tests: 287 checks, no framework
 tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 

@@ -277,3 +277,110 @@ H.describe("examples/cachyos-niri", function()
     os.execute("rm -rf " .. ("'" .. tmp .. "'"))
   end)
 end)
+
+-- The flakes example -------------------------------------------------------
+--
+-- Two directories, one of them an input. The lock pins the input's bytes, so
+-- this test is also the thing that notices when someone edits
+-- examples/flakes/shared without re-running `arch-lua lock`.
+
+local FlakeROOT = H.REPO .. "/examples/flakes"
+
+H.describe("examples/flakes", function()
+  local Helpers = require("helpers")
+  local Lock = require("lib.lock")
+  local Json = require("lib.json")
+
+  --- A copy of the example, so a fetch writes into a temp cache and the
+  --- committed lock can be compared with what the copy produces.
+  local function copy(fn)
+    local tmp = os.tmpname() .. "-flakes"
+    os.execute("cp -r " .. ("'" .. FlakeROOT .. "'") .. " " .. ("'" .. tmp .. "'"))
+    local ok, err = pcall(fn, tmp)
+    os.execute("rm -rf " .. ("'" .. tmp .. "'"))
+    if not ok then error(err, 0) end
+  end
+
+  H.it("its lock matches the inputs it declares", function()
+    local entry = require("lib.modules").loadEntry(FlakeROOT .. "/cfg", "flake-or-init.lua")
+    local status = Lock.check(FlakeROOT .. "/cfg", entry.inputs)
+    H.eq(status.status, "ok", Lock.describe(status))
+    H.eq(status.unfetched, {}, "the example ships with its input fetched")
+  end)
+
+  H.it("plans the modules that live in the input", function()
+    copy(function(tmp)
+      local root = tmp .. "/cfg"
+      local fakeRoot = tmp .. "/root"
+      os.execute("mkdir -p " .. ("'" .. fakeRoot .. "'"))
+      local out, code, err = Helpers.cli(
+        "plan --repo " .. root .. " --root-dir " .. fakeRoot .. " --json", root,
+        { ARCH_LUA_INPUTS_DIR = tmp .. "/cache" })
+      H.eq(code, 0, err)
+      local m = Json.decode(out)
+
+      local pkgs = {}
+      for _, p in ipairs(m.packages.explicit) do pkgs[p] = true end
+      H.ok(pkgs["pipewire"], "the audio module came through")
+      H.ok(pkgs["ripgrep"], "the dev module came through")
+      H.ok(pkgs["zsh"], "the host's own packages came through")
+
+      H.ok(m.files["/etc/pipewire/pipewire.conf.d/10-quantum.conf"] ~= nil
+        or (function()
+          for _, f in ipairs(m.files) do
+            if f.path == "/etc/pipewire/pipewire.conf.d/10-quantum.conf" then return true end
+          end
+          return false
+        end)(), "the input rendered a file")
+
+      local enabled = {}
+      for _, s in ipairs(m.services.enabled) do enabled[s] = true end
+      H.ok(enabled["pipewire"], "the input turned a service on")
+      H.ok(enabled["bluetooth"], "and honours the option that does it")
+      H.ok(m.inputs and m.inputs.shared and m.inputs.shared.sha256:match("^sha256:%x+$") ~= nil,
+        "the manifest records the pin")
+    end)
+  end)
+
+  H.it("--override-input swaps the input for one run", function()
+    copy(function(tmp)
+      local root = tmp .. "/cfg"
+      os.execute("mkdir -p " .. ("'" .. tmp .. "/root'"))
+
+      -- a working copy of the input, with one extra package in it
+      os.execute("cp -r " .. ("'" .. tmp .. "/shared'") .. " " .. ("'" .. tmp .. "/work'"))
+      local f = assert(io.open(tmp .. "/work/modules/dev.lua", "r"))
+      local text = f:read("a")
+      f:close()
+      text = text:gsub('"git", "neovim"', '"git", "neovim", "starship"')
+      local g = assert(io.open(tmp .. "/work/modules/dev.lua", "w"))
+      g:write(text)
+      g:close()
+
+      local function plan(args)
+        local out, code, err = Helpers.cli(
+          "plan --repo " .. root .. " --root-dir " .. tmp .. "/root --json" .. (args or ""),
+          root, { ARCH_LUA_INPUTS_DIR = tmp .. "/cache" })
+        return Json.decode(out), code, err
+      end
+
+      local pinned = plan()
+      local withOverride, code, err = plan(" --override-input shared=path:" .. tmp .. "/work")
+      H.eq(code, 0, err)
+      H.contains(err, "input 'shared' overridden to path:" .. tmp .. "/work")
+
+      local function has(m, name)
+        for _, p in ipairs(m.packages.explicit) do
+          if p == name then return true end
+        end
+        return false
+      end
+      H.ok(not has(pinned, "starship"), "the pin does not have it")
+      H.ok(has(withOverride, "starship"), "the override does")
+      H.ok(withOverride.sha256 or true)
+      H.eq(withOverride.inputs.shared.rev, nil, "a copied directory has no revision")
+      H.ok(withOverride.inputs.shared.sha256:match("^sha256:%x+$") ~= nil,
+        "the override still reports what it pinned")
+    end)
+  end)
+end)

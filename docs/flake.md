@@ -92,11 +92,19 @@ re-fetched and checked, and a directory that changed under the pin is refused):
 $ arch-lua plan
 arch-lua: hosts/t.lua: import 'input:work/modules/base.lua': input 'work':
   path:/srv/work now yields sha256:eaca…efa, but arch-lua.lock records sha256:e917…03a
-  the source moved under the pin; run `arch-lua lock --update=work` to accept it
+  the source moved under the pin; run `arch-lua lock` (a directory has no ref
+  to update; locking re-pins it)
 ```
 
-`arch-lua lock` on its own never follows a branch that moved: it keeps what is
-pinned. `--update` (all inputs) or `--update=NAME` (one) re-resolves.
+`arch-lua lock` on its own never follows a *branch* that moved: it keeps the
+commit it pinned. `--update` (all inputs) or `--update=NAME` (one) re-resolves.
+A `path:` input is the exception, because there is no ref for it to follow:
+locking re-pins the directory, which is the only thing that can mean. The
+difference is deliberate — a commit is a fact you can go back to, a working
+directory is a place that changes.
+
+`examples/flakes/` is a two-directory version of this: a profile in `cfg/` and
+its input in `shared/`, with the lock committed so you can see the pins.
 
 ### Importing from an input
 
