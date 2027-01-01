@@ -328,7 +328,7 @@ lib/                  the engine (options, types, merge, eval, plan, json, sha25
                       reconcile, apply, generations)
 lib/backends/         repos, pacman, files, users, systemd — one file per domain
 bin/arch-lua          launcher
-tests/                plain-Lua tests: 302 checks, no framework
+tests/                plain-Lua tests: 304 checks, no framework
 tests/fixtures/       fake pacman/systemctl/useradd for apply tests
 ```
 

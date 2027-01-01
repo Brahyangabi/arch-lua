@@ -384,3 +384,32 @@ H.describe("examples/flakes", function()
     end)
   end)
 end)
+
+-- The repository's own profile (hosts/desktop.lua at the root) is what
+-- `arch-lua plan` runs from this checkout, and it is the file a new profile is
+-- copied from. It has rotted once already: lib/ grew an option (archLua.repos,
+-- then archLua.archiveDate) while this file still declared the older surface,
+-- so a host setting it failed to evaluate. Declarations are the contract, and
+-- nothing else checks them here.
+H.describe("repository profile", function()
+  local Helpers = require("helpers")
+
+  H.it("declares every archLua option the code reads", function()
+    local out, code, err = Helpers.cli("options", H.REPO)
+    H.eq(code, 0, err)
+    for _, key in ipairs({ "archLua.hostName", "archLua.packages", "archLua.aurPackages",
+                           "archLua.prune", "archLua.keepPackages", "archLua.repos",
+                           "archLua.archiveDate", "archLua.stateDir", "archLua.runDir",
+                           "archLua.aurHelper", "archLua.generationLimit" }) do
+      H.contains(out, key .. " ")
+    end
+    H.contains(out, "modules/base.lua")
+  end)
+
+  H.it("plans without being told which host", function()
+    local out, code, err = Helpers.cli("plan", H.REPO)
+    H.eq(code, 0, err)
+    H.contains(out, "arch-lua plan -- host desktop")
+    H.contains(out, "no (additive)")
+  end)
+end)

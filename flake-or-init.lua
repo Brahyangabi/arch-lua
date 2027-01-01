@@ -12,7 +12,8 @@ return {
     desktop = "hosts/desktop.lua",
   },
 
-  -- Reserved for a later milestone: pinned inputs (Arch Linux Archive date,
-  -- AUR helper, package version lock) so a rebuild can reproduce a generation.
+  -- Pinned source trees (`arch-lua lock` writes the resolved commits here).
+  -- Packages are pinned separately: archLua.archiveDate in a host, see
+  -- modules/base.lua.
   inputs = {},
 }

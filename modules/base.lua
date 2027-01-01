@@ -1,8 +1,12 @@
 -- modules/base.lua -- the foundation every host imports.
 --
--- Declares the option surface (packages, files, users, systemd) and a small
--- baseline config. Everything here is *declared*, not applied: `arch-lua plan`
--- shows what the reconciler would do in a later milestone.
+-- Declares the option surface (packages, repos, files, users, systemd) and a
+-- small baseline config. Nothing here installs anything by itself: the host
+-- and the other modules add to these lists, and `arch-lua plan` shows what
+-- that would do to the machine.
+--
+-- This file is the starting point copied into a real profile: `arch-lua init`
+-- generates the same surface, so keep the two in step.
 
 return {
   options = {
@@ -50,6 +54,18 @@ return {
         type = types.listOf(types.package),
         default = {},
         description = "Packages never removed, even when prune is on.",
+      },
+      archiveDate = {
+        type = types.str,
+        default = "",
+        description = "Pin every package to one Arch Linux Archive date (YYYY-MM-DD). "
+          .. "Empty means the live mirrors.",
+      },
+      repos = {
+        type = types.attrs,
+        default = {},
+        description = "Extra pacman repositories: repos.NAME = { servers = {...}, "
+          .. "include = ..., fingerprints = {...} }.",
       },
       generationLimit = {
         type = types.int,
